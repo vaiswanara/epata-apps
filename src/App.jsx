@@ -278,6 +278,18 @@ export default function App() {
     } catch {}
   }, []);
 
+  const handleBackFromAdmin = useCallback(() => {
+    setView('home');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('epata_admin');
+      url.searchParams.delete('admin');
+      url.searchParams.delete('view');
+      if (url.hash === '#admin') url.hash = '';
+      window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
+    } catch {}
+  }, []);
+
   const handleCloseReader = () => {
     setView('library');
     setActiveDoc(null);
@@ -504,14 +516,16 @@ export default function App() {
             masterData={masterData}
             liveClasses={liveClasses}
             onRefresh={refreshAllData}
-            onBackToLibrary={handleBackToLibrary}
+            onBackToLibrary={handleBackFromAdmin}
+            onGoHome={handleBackFromAdmin}
             onLogout={handleLogout}
             onPreviewChapter={(chap) => handleOpenChapter(chap)}
           />
         ) : (
           <AdminLogin
             onLoginSuccess={() => setIsAdminAuthenticated(true)}
-            onBackToLibrary={handleBackToLibrary}
+            onBackToLibrary={handleBackFromAdmin}
+            onGoHome={handleBackFromAdmin}
           />
         )
       )}

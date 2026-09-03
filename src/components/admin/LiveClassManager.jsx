@@ -296,7 +296,7 @@ export function LiveClassManager({
 
                     <td>
                       <div style={{ fontWeight: 700, color: '#0284c7', fontSize: '0.85rem' }}>
-                        {item.day_of_week || 'Scheduled'} @ {item.time || '07:30 AM'}
+                        {item.day_of_week || 'Scheduled'} {item.date ? `(${item.date})` : ''} @ {item.time || '07:30 AM'}
                       </div>
                       <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                         Duration: {item.duration_minutes || 90} mins
@@ -444,9 +444,9 @@ export function LiveClassManager({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1fr', gap: '0.75rem' }}>
                 <div className="form-group">
-                  <label className="form-label">Day of Week (Recurring) *</label>
+                  <label className="form-label">Day of Week *</label>
                   <select
                     className="form-select"
                     value={form.day_of_week}
@@ -460,6 +460,16 @@ export function LiveClassManager({
                     <option value="Thursday">Thursday</option>
                     <option value="Friday">Friday</option>
                   </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label">Date (YYYY-MM-DD)</label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={form.date || ''}
+                    onChange={(e) => setForm({ ...form, date: e.target.value })}
+                  />
                 </div>
 
                 <div className="form-group">

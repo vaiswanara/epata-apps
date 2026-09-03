@@ -22,6 +22,7 @@ export function AdminDashboard({
   liveClasses = [],
   onRefresh,
   onBackToLibrary,
+  onGoHome,
   onLogout,
   onPreviewChapter
 }) {
@@ -319,7 +320,7 @@ export function AdminDashboard({
         {/* Header Card */}
         <div className="admin-header-card">
           <div className="admin-title-group">
-            <button className="icon-btn" onClick={onBackToLibrary} title="Back to Student Study Library">
+            <button className="icon-btn" onClick={onGoHome || onBackToLibrary} title="Back to Home Page">
               <ArrowLeft size={20} />
             </button>
             <div className="admin-title-content">

@@ -28,6 +28,45 @@ function saveLiveClasses($classes) {
     }
 }
 
+function getUpcomingDateForDay($dayName) {
+    if (empty($dayName)) return '';
+    try {
+        $today = new DateTime('now', new DateTimeZone('Asia/Kolkata'));
+        $targetDay = strtolower(trim($dayName));
+        $dayMap = [
+            'sunday' => 0, 'monday' => 1, 'tuesday' => 2, 'wednesday' => 3,
+            'thursday' => 4, 'friday' => 5, 'saturday' => 6
+        ];
+        if (!isset($dayMap[$targetDay])) return '';
+        $currentDay = (int)$today->format('w');
+        $diff = ($dayMap[$targetDay] - $currentDay + 7) % 7;
+        $today->modify("+{$diff} days");
+        return $today->format('Y-m-d');
+    } catch (Exception $e) {
+        return '';
+    }
+}
+
+function normalizeDateStr($dateStr, $fallbackDay = '') {
+    if (empty($dateStr)) {
+        return !empty($fallbackDay) ? getUpcomingDateForDay($fallbackDay) : '';
+    }
+    $str = trim($dateStr);
+    // 1. ISO format: YYYY-MM-DD or YYYY/MM/DD
+    if (preg_match('/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/', $str, $m)) {
+        return sprintf('%04d-%02d-%02d', $m[1], $m[2], $m[3]);
+    }
+    // 2. Indian/UK format: DD-MM-YYYY or DD/MM/YYYY
+    if (preg_match('/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/', $str, $m)) {
+        return sprintf('%04d-%02d-%02d', $m[3], $m[2], $m[1]);
+    }
+    $ts = strtotime($str);
+    if ($ts !== false) {
+        return date('Y-m-d', $ts);
+    }
+    return $str;
+}
+
 $method = $_SERVER['REQUEST_METHOD'];
 
 // Handle GET: Public retrieval of active live classes
@@ -38,20 +77,33 @@ if ($method === 'GET') {
         validateAdminAuth();
         $classes = getLiveClasses();
 
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename=live_classes_' . date('Y-m-d') . '.csv');
+        if (ob_get_level()) {
+            ob_end_clean();
+        }
+
+        header('Content-Type: text/csv; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="live_classes_' . date('Y-m-d') . '.csv"');
+        header('Content-Description: File Transfer');
+        header('Content-Transfer-Encoding: binary');
+        header('Cache-Control: no-cache, no-store, must-revalidate');
+
+        // Output UTF-8 BOM for Excel Unicode support
+        echo "\xEF\xBB\xBF";
 
         $out = fopen('php://output', 'w');
         fputcsv($out, ['id', 'title', 'subject', 'language', 'batch', 'day_of_week', 'date', 'time', 'duration_minutes', 'meet_url', 'instructor', 'topic', 'status']);
         foreach ($classes as $c) {
+            $dayOfWeek = $c['day_of_week'] ?? '';
+            $date = !empty($c['date']) ? $c['date'] : getUpcomingDateForDay($dayOfWeek);
+
             fputcsv($out, [
                 $c['id'] ?? '',
                 $c['title'] ?? '',
                 $c['subject'] ?? '',
                 $c['language'] ?? '',
                 $c['batch'] ?? '',
-                $c['day_of_week'] ?? '',
-                $c['date'] ?? '',
+                $dayOfWeek,
+                $date,
                 $c['time'] ?? '',
                 $c['duration_minutes'] ?? 90,
                 $c['meet_url'] ?? '',
@@ -149,7 +201,7 @@ if ($method === 'POST') {
                     'language' => $language,
                     'batch' => $batch,
                     'day_of_week' => $dayOfWeek,
-                    'date' => $date,
+                    'date' => normalizeDateStr($getVal('date'), $dayOfWeek),
                     'time' => $time,
                     'duration_minutes' => $duration > 0 ? $duration : 90,
                     'meet_url' => $meetUrl,
@@ -185,6 +237,7 @@ if ($method === 'POST') {
             $classes = getLiveClasses();
             $id = !empty($item['id']) ? strtolower(trim($item['id'])) : ('live-' . time());
             $origId = isset($body['origId']) ? strtolower(trim($body['origId'])) : $id;
+            $dayOfWeek = ucfirst(strtolower(trim($item['day_of_week'] ?? '')));
 
             $record = [
                 'id' => $id,
@@ -192,8 +245,8 @@ if ($method === 'POST') {
                 'subject' => strtolower(trim($item['subject'] ?? 'astrology')),
                 'language' => strtolower(trim($item['language'] ?? 'kannada')),
                 'batch' => trim($item['batch'] ?? '2025'),
-                'day_of_week' => ucfirst(strtolower(trim($item['day_of_week'] ?? ''))),
-                'date' => trim($item['date'] ?? ''),
+                'day_of_week' => $dayOfWeek,
+                'date' => normalizeDateStr(trim($item['date'] ?? ''), $dayOfWeek),
                 'time' => trim($item['time'] ?? '07:30 AM'),
                 'duration_minutes' => intval($item['duration_minutes'] ?? 90),
                 'meet_url' => trim($item['meet_url'] ?? ''),
