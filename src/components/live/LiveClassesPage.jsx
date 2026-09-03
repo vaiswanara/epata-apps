@@ -2,6 +2,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Video, Calendar, Clock, User, ExternalLink, Copy, Check, ArrowLeft, Radio, BookOpen, AlertCircle, XCircle, AlertTriangle } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 
+// Helper to extract 11-character YouTube video/stream ID from all standard formats
+export function extractYouTubeId(url) {
+  if (!url || typeof url !== 'string') return null;
+  const cleanUrl = url.trim();
+  const match = cleanUrl.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=|live\/)|youtu\.be\/)([^"&?\/\s]{11})/i);
+  return match ? match[1] : null;
+}
+
 export function LiveClassesPage({
   liveClasses = [],
   masterData = { languages: [], subjects: [] },
@@ -160,6 +168,11 @@ export function LiveClassesPage({
     };
   }, [liveClasses, currentTime]);
 
+  // Check if nextClass is a YouTube Live stream
+  const nextYouTubeId = useMemo(() => {
+    return nextClass ? extractYouTubeId(nextClass.meet_url) : null;
+  }, [nextClass]);
+
   // Filtered classes for the grid
   const filteredClasses = useMemo(() => {
     return (liveClasses || []).filter(c => {
@@ -186,11 +199,14 @@ export function LiveClassesPage({
     const endDate = new Date(occ.getTime() + (item.duration_minutes || 90) * 60 * 1000);
     const endStr = endDate.toISOString().replace(/-|:|\.\d\d\d/g, '');
 
+    const ytId = extractYouTubeId(item.meet_url);
+    const platformName = ytId ? 'YouTube Live' : 'Google Meet';
+
     const title = encodeURIComponent(`e-PATA Live: ${item.title}`);
     const details = encodeURIComponent(
-      `Live interactive class conducted by ${item.instructor || 'Vaiswanara'}.\n\nTopic: ${item.topic || item.title}\nGoogle Meet Link: ${item.meet_url || ''}\n\nJoin through e-PATA App.`
+      `Live interactive class conducted by ${item.instructor || 'Vaiswanara'}.\n\nPlatform: ${platformName}\nTopic: ${item.topic || item.title}\nLink: ${item.meet_url || ''}\n\nJoin through e-PATA App.`
     );
-    const location = encodeURIComponent(item.meet_url || 'Google Meet');
+    const location = encodeURIComponent(item.meet_url || platformName);
 
     return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${startStr}/${endStr}&details=${details}&location=${location}`;
   };
@@ -212,10 +228,10 @@ export function LiveClassesPage({
             <div className="live-header-title-box">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <span className="live-pulse-dot" />
-                <h1 className="live-page-title">Google Meet LIVE Classes</h1>
+                <h1 className="live-page-title">LIVE Classes Hub</h1>
               </div>
               <p className="live-page-subtitle">
-                Interactive real-time study sessions & lectures with Vaiswanara
+                Interactive real-time study sessions on Google Meet & YouTube Live
               </p>
             </div>
           </div>
@@ -240,28 +256,31 @@ export function LiveClassesPage({
       <main className="live-page-main">
         {/* HERO COUNTDOWN / LIVE BANNER */}
         {nextClass ? (
-          <section className={`live-hero-card ${isLiveNow ? 'is-live-pulse' : ''}`}>
+          <section className={`live-hero-card ${isLiveNow ? 'is-live-pulse' : ''} ${nextYouTubeId ? 'is-youtube-hero' : ''}`}>
             <div className="live-hero-top-badge">
               {isLiveNow ? (
                 <div className="live-status-pill live">
                   <span className="live-dot-blink" />
-                  <span>🔴 SESSION IS LIVE NOW</span>
+                  <span>{nextYouTubeId ? '🔴 YOUTUBE LIVE IN PROGRESS' : '🔴 SESSION IS LIVE NOW'}</span>
                 </div>
               ) : (
                 <div className="live-status-pill upcoming">
-                  <Radio size={14} />
-                  <span>NEXT UPCOMING LIVE CLASS</span>
+                  {nextYouTubeId ? <YoutubeIcon size={14} color="#e50914" /> : <Radio size={14} />}
+                  <span>{nextYouTubeId ? 'UPCOMING YOUTUBE LIVE CLASS' : 'NEXT UPCOMING LIVE CLASS'}</span>
                 </div>
               )}
             </div>
 
-            <div className="live-hero-grid">
+            <div className={`live-hero-grid ${isLiveNow && nextYouTubeId ? 'has-embed' : ''}`}>
               {/* Left Details */}
               <div className="live-hero-info">
                 <div className="live-hero-meta-badges">
                   <span className="meta-badge lang">{nextClass.language?.toUpperCase()}</span>
                   <span className="meta-badge sub">{nextClass.subject?.toUpperCase()}</span>
                   {nextClass.batch && <span className="meta-badge batch">Batch {nextClass.batch}</span>}
+                  <span className={`meta-badge platform ${nextYouTubeId ? 'youtube' : 'meet'}`}>
+                    {nextYouTubeId ? 'YouTube Live' : 'Google Meet'}
+                  </span>
                 </div>
 
                 <h2 className="live-hero-title">{nextClass.title}</h2>
@@ -292,16 +311,29 @@ export function LiveClassesPage({
 
                 {/* Primary CTA Buttons */}
                 <div className="live-hero-actions">
-                  <a
-                    href={nextClass.meet_url || '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-join-meet"
-                  >
-                    <Video size={19} />
-                    <span>{isLiveNow ? 'Join Live Class on Google Meet' : 'Open Google Meet Room'}</span>
-                    <ExternalLink size={15} style={{ marginLeft: 3 }} />
-                  </a>
+                  {nextYouTubeId ? (
+                    <a
+                      href={nextClass.meet_url || `https://www.youtube.com/watch?v=${nextYouTubeId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-join-meet btn-youtube-action"
+                    >
+                      <YoutubeIcon size={19} color="#ffffff" />
+                      <span>{isLiveNow ? 'Watch on YouTube' : 'Open YouTube Stream'}</span>
+                      <ExternalLink size={15} style={{ marginLeft: 3 }} />
+                    </a>
+                  ) : (
+                    <a
+                      href={nextClass.meet_url || '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-join-meet"
+                    >
+                      <Video size={19} />
+                      <span>{isLiveNow ? 'Join Live Class on Google Meet' : 'Open Google Meet Room'}</span>
+                      <ExternalLink size={15} style={{ marginLeft: 3 }} />
+                    </a>
+                  )}
 
                   <a
                     href={getCalendarUrl(nextClass)}
@@ -318,7 +350,7 @@ export function LiveClassesPage({
                     type="button"
                     className="btn-copy-meet"
                     onClick={() => handleCopyLink(nextClass)}
-                    title="Copy Google Meet Link"
+                    title={nextYouTubeId ? 'Copy YouTube Stream Link' : 'Copy Google Meet Link'}
                   >
                     {copiedId === nextClass.id ? <Check size={16} color="#16a34a" /> : <Copy size={16} />}
                     <span>{copiedId === nextClass.id ? 'Copied!' : 'Copy Link'}</span>
@@ -326,21 +358,42 @@ export function LiveClassesPage({
                 </div>
               </div>
 
-              {/* Right Countdown Boxes */}
+              {/* Right Countdown / Embedded YouTube Live Player */}
               <div className="live-hero-timer-col">
                 <div className="countdown-box-wrapper">
                   <div className="countdown-header-label">
-                    {isLiveNow ? 'LIVE IN PROGRESS' : 'COUNTDOWN TO CLASS'}
+                    {isLiveNow ? (nextYouTubeId ? 'LIVE STREAM PLAYER' : 'LIVE IN PROGRESS') : 'COUNTDOWN TO CLASS'}
                   </div>
 
                   {isLiveNow ? (
-                    <div className="live-indicator-hero">
-                      <div className="live-wave-bars">
-                        <span /><span /><span /><span /><span />
+                    nextYouTubeId ? (
+                      /* EMBEDDED YOUTUBE LIVE PLAYER IFRAME */
+                      <div className="live-youtube-embed-box">
+                        <div className="live-iframe-wrapper">
+                          <iframe
+                            src={`https://www.youtube.com/embed/${nextYouTubeId}?autoplay=1&rel=0&modestbranding=1`}
+                            title={nextClass.title}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                            allowFullScreen
+                            className="live-youtube-iframe"
+                          />
+                        </div>
+                        <div className="live-youtube-subtext">
+                          <span className="live-dot-blink" />
+                          <span>Streaming live inside e-PATA. Tap fullscreen for best view.</span>
+                        </div>
                       </div>
-                      <div className="live-now-text">Class Started! Click Open Google Meet to Enter</div>
-                    </div>
+                    ) : (
+                      /* GOOGLE MEET LIVE INDICATOR */
+                      <div className="live-indicator-hero">
+                        <div className="live-wave-bars">
+                          <span /><span /><span /><span /><span />
+                        </div>
+                        <div className="live-now-text">Class Started! Click Open Google Meet to Enter</div>
+                      </div>
+                    )
                   ) : (
+                    /* COUNTDOWN DIGITS */
                     <div className="countdown-digits-row">
                       <div className="countdown-digit-cell">
                         <div className="digit-val">{String(timeRemaining.days).padStart(2, '0')}</div>
@@ -388,7 +441,7 @@ export function LiveClassesPage({
           <div className="schedules-header-bar">
             <div>
               <h2 className="schedules-section-title">Schedule & Live Sessions</h2>
-              <p className="schedules-section-desc">Weekly interactive classes conducted on Google Meet</p>
+              <p className="schedules-section-desc">Interactive classes conducted on Google Meet & YouTube Live</p>
             </div>
 
             {/* Filter controls */}
@@ -426,10 +479,12 @@ export function LiveClassesPage({
                 const isPostponed = st === 'postponed' || st === 'postpone';
                 const isItemNext = nextClass && nextClass.id === item.id;
                 const occ = getNextOccurrence(item);
+                const ytId = extractYouTubeId(item.meet_url);
+                const isYouTube = !!ytId;
 
                 return (
-                  <div
-                    key={item.id}
+                  <div 
+                    key={item.id} 
                     className={`live-class-card ${isItemNext && isLiveNow ? 'is-live-card' : ''} ${isCancelled ? 'is-cancelled-card' : ''} ${isPostponed ? 'is-postponed-card' : ''}`}
                   >
                     <div className="card-top-row">
@@ -437,6 +492,9 @@ export function LiveClassesPage({
                         <span className="card-badge lang">{item.language?.toUpperCase()}</span>
                         <span className="card-badge sub">{item.subject?.toUpperCase()}</span>
                         {item.batch && <span className="card-badge batch">Batch {item.batch}</span>}
+                        <span className={`card-badge platform ${isYouTube ? 'youtube' : 'meet'}`}>
+                          {isYouTube ? 'YouTube Live' : 'Google Meet'}
+                        </span>
                       </div>
 
                       {/* Status Badges */}
@@ -484,8 +542,8 @@ export function LiveClassesPage({
                         <Calendar size={15} />
                         <span>
                           {item.date ? item.date : (
-                            occ
-                              ? `${item.day_of_week} (${occ.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`
+                            occ 
+                              ? `${item.day_of_week} (${occ.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})` 
                               : item.day_of_week
                           )}
                         </span>
@@ -511,16 +569,29 @@ export function LiveClassesPage({
                         </button>
                       ) : (
                         <>
-                          <a
-                            href={item.meet_url || '#'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn-card-join"
-                          >
-                            <Video size={16} />
-                            <span>Join on Meet</span>
-                            <ExternalLink size={13} style={{ marginLeft: 3 }} />
-                          </a>
+                          {isYouTube ? (
+                            <a
+                              href={item.meet_url || `https://www.youtube.com/watch?v=${ytId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-card-join youtube-card-btn"
+                            >
+                              <YoutubeIcon size={16} color="#ffffff" />
+                              <span>Watch Live</span>
+                              <ExternalLink size={13} style={{ marginLeft: 3 }} />
+                            </a>
+                          ) : (
+                            <a
+                              href={item.meet_url || '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-card-join"
+                            >
+                              <Video size={16} />
+                              <span>Join on Meet</span>
+                              <ExternalLink size={13} style={{ marginLeft: 3 }} />
+                            </a>
+                          )}
 
                           <a
                             href={getCalendarUrl(item)}
@@ -536,7 +607,7 @@ export function LiveClassesPage({
                             type="button"
                             className="btn-card-copy"
                             onClick={() => handleCopyLink(item)}
-                            title="Copy Meeting Link"
+                            title={isYouTube ? 'Copy YouTube Link' : 'Copy Meeting Link'}
                           >
                             {copiedId === item.id ? <Check size={15} color="#16a34a" /> : <Copy size={15} />}
                           </button>
@@ -557,19 +628,19 @@ export function LiveClassesPage({
 
         {/* GUIDELINES & PROTOCOL FOR STUDENTS */}
         <section className="live-guidelines-box">
-          <h3 className="guidelines-title">📌 Google Meet Classroom Guidelines for Students:</h3>
+          <h3 className="guidelines-title">📌 Live Classroom Guidelines for Students:</h3>
           <ul className="guidelines-list">
             <li>
-              <strong>Punctuality:</strong> Please join the Google Meet room 5-10 minutes before the scheduled start time to ensure stable audio & video connectivity.
+              <strong>Punctuality:</strong> Please join the session 5 minutes before the scheduled start time to ensure stable connectivity.
             </li>
             <li>
-              <strong>Microphone Etiquette:</strong> Keep your microphone muted upon entry to minimize background feedback. You can unmute when invited during Q&A.
+              <strong>Google Meet Sessions:</strong> Keep your microphone muted upon entry to minimize background noise. You can unmute when invited during Q&A or use the "Raise Hand" (✋) feature.
             </li>
             <li>
-              <strong>Interactive Doubt Clearing:</strong> Use the "Raise Hand" (✋) feature on Google Meet or the in-call chat box to ask questions directly to Guruji.
+              <strong>YouTube Live Sessions:</strong> You can watch the high-definition live stream directly in the player above or open in YouTube to participate in the live chat.
             </li>
             <li>
-              <strong>Recorded Lectures:</strong> All live sessions are recorded and subsequently uploaded to the <strong>Interactive Video Hub</strong> for later revision.
+              <strong>Recorded Archives:</strong> All live lectures are subsequently cataloged in the <strong>Videos</strong> tab for anytime revision.
             </li>
           </ul>
         </section>

@@ -1,6 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, Upload, Download, ExternalLink, Video } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
+import { YoutubeIcon } from '../common/YoutubeIcon';
+import { extractYouTubeId } from '../live/LiveClassesPage';
 import { api } from '../../services/api';
 
 export function LiveClassManager({
@@ -303,17 +305,37 @@ export function LiveClassManager({
 
                     <td>
                       {item.meet_url ? (
-                        <a
-                          href={item.meet_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#16a34a', fontWeight: 600, fontSize: '0.82rem', textDecoration: 'none' }}
-                          title={item.meet_url}
-                        >
-                          <Video size={14} />
-                          <span>Launch Meet</span>
-                          <ExternalLink size={12} />
-                        </a>
+                        (() => {
+                          const ytId = extractYouTubeId(item.meet_url);
+                          if (ytId) {
+                            return (
+                              <a
+                                href={item.meet_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#e50914', fontWeight: 700, fontSize: '0.82rem', textDecoration: 'none' }}
+                                title={item.meet_url}
+                              >
+                                <YoutubeIcon size={14} color="#e50914" />
+                                <span>YouTube Live</span>
+                                <ExternalLink size={12} />
+                              </a>
+                            );
+                          }
+                          return (
+                            <a
+                              href={item.meet_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#1a73e8', fontWeight: 600, fontSize: '0.82rem', textDecoration: 'none' }}
+                              title={item.meet_url}
+                            >
+                              <Video size={14} />
+                              <span>Google Meet</span>
+                              <ExternalLink size={12} />
+                            </a>
+                          );
+                        })()
                       ) : (
                         <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>No link set</span>
                       )}
@@ -481,15 +503,18 @@ export function LiveClassManager({
               </div>
 
               <div className="form-group">
-                <label className="form-label">Google Meet URL *</label>
+                <label className="form-label">Live Session URL (Google Meet or YouTube Live) *</label>
                 <input
                   type="url"
                   className="form-input"
                   value={form.meet_url}
-                  placeholder="https://meet.google.com/abc-defg-hij"
+                  placeholder="https://meet.google.com/xyz OR https://youtube.com/live/xyz"
                   onChange={(e) => setForm({ ...form, meet_url: e.target.value })}
                   required
                 />
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                  💡 Supports both <strong>Google Meet</strong> and <strong>YouTube Live</strong>. YouTube Live will automatically stream inside e-PATA!
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
