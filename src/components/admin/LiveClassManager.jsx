@@ -30,38 +30,17 @@ export function to24HourFormat(timeStr) {
   return str;
 }
 
-export function formatDisplayTime(timeStr) {
-  if (!timeStr) return '07:30 (07:30 AM)';
+export const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+export const MINUTES_60 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+
+export function parseHourMinute(timeStr) {
   const t24 = to24HourFormat(timeStr);
-  const match = t24.match(/^(\d{2}):(\d{2})$/);
-  if (!match) return timeStr;
-
-  const h = parseInt(match[1], 10);
-  const m = match[2];
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  const t12 = `${String(h12).padStart(2, '0')}:${m} ${ampm}`;
-  return `${t24} (${t12})`;
-}
-
-export const TIME_OPTIONS = (() => {
-  const list = [];
-  for (let h = 0; h < 24; h++) {
-    for (let m = 0; m < 60; m += 15) {
-      const hh = String(h).padStart(2, '0');
-      const mm = String(m).padStart(2, '0');
-      const val = `${hh}:${mm}`;
-      const ampm = h >= 12 ? 'PM' : 'AM';
-      const h12 = h % 12 === 0 ? 12 : h % 12;
-      const val12 = `${String(h12).padStart(2, '0')}:${mm} ${ampm}`;
-      list.push({
-        value: val,
-        label: `${val} (${val12})`
-      });
-    }
+  const m = t24.match(/^(\d{2}):(\d{2})$/);
+  if (m) {
+    return { hour: m[1], minute: m[2] };
   }
-  return list;
-})();
+  return { hour: '07', minute: '30' };
+}
 
 export function LiveClassManager({
   liveClasses = [],
@@ -354,7 +333,7 @@ export function LiveClassManager({
 
                     <td>
                       <div style={{ fontWeight: 700, color: '#0284c7', fontSize: '0.85rem' }}>
-                        {item.day_of_week || 'Scheduled'} {item.date ? `(${item.date})` : ''} @ {formatDisplayTime(item.time)}
+                        {item.day_of_week || 'Scheduled'} {item.date ? `(${item.date})` : ''} @ {item.time || '07:30'}
                       </div>
                       <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>
                         Duration: {item.duration_minutes || 90} mins
@@ -531,26 +510,14 @@ export function LiveClassManager({
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Class Time (IST: 24h HH:mm) *</label>
-                  <select
-                    className="form-select"
+                  <label className="form-label">Class Time (IST) *</label>
+                  <input
+                    type="time"
+                    className="form-input"
                     value={to24HourFormat(form.time)}
                     onChange={(e) => setForm({ ...form, time: e.target.value })}
                     required
-                  >
-                    {(() => {
-                      const cur = to24HourFormat(form.time);
-                      const hasCur = TIME_OPTIONS.some(o => o.value === cur);
-                      return (
-                        <>
-                          {!hasCur && cur && <option value={cur}>{cur}</option>}
-                          {TIME_OPTIONS.map(opt => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                          ))}
-                        </>
-                      );
-                    })()}
-                  </select>
+                  />
                 </div>
               </div>
 

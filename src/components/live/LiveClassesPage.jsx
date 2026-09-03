@@ -74,18 +74,28 @@ export function LiveClassesPage({
     return { hours, minutes };
   }
 
-  function formatTimeDisplay(timeStr) {
-    if (!timeStr) return '07:30 IST';
+  function format12HourTime(timeStr) {
+    if (!timeStr) return '07:30 AM';
     const str = String(timeStr).trim();
+
+    // Already 12-hour format like 07:30 AM or 8:00 PM
+    const match12 = str.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (match12) {
+      const h = parseInt(match12[1], 10);
+      return `${String(h).padStart(2, '0')}:${match12[2]} ${match12[3].toUpperCase()}`;
+    }
+
+    // 24-hour format like 20:00 or 07:30
     const match24 = str.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
     if (match24) {
-      const h = parseInt(match24[1], 10);
+      let h = parseInt(match24[1], 10);
       const m = match24[2];
       const ampm = h >= 12 ? 'PM' : 'AM';
       const h12 = h % 12 === 0 ? 12 : h % 12;
-      return `${str} (${String(h12).padStart(2, '0')}:${m} ${ampm}) IST`;
+      return `${String(h12).padStart(2, '0')}:${m} ${ampm}`;
     }
-    return `${str} IST`;
+
+    return str;
   }
 
   // Parse exact next occurrence strictly from CSV data
@@ -315,7 +325,7 @@ export function LiveClassesPage({
                   </div>
                   <div className="detail-item">
                     <Clock size={16} className="detail-icon" />
-                    <span>{formatTimeDisplay(nextClass.time)} ({nextClass.duration_minutes || 90} mins)</span>
+                    <span>{format12HourTime(nextClass.time)} IST ({nextClass.duration_minutes || 90} mins)</span>
                   </div>
                   <div className="detail-item">
                     <User size={16} className="detail-icon" />
@@ -564,7 +574,7 @@ export function LiveClassesPage({
                       </div>
                       <div className="card-meta-item">
                         <Clock size={15} />
-                        <span>{formatTimeDisplay(item.time)} • {item.duration_minutes || 90} mins</span>
+                        <span>{format12HourTime(item.time)} IST • {item.duration_minutes || 90} mins</span>
                       </div>
                       <div className="card-meta-item">
                         <User size={15} />
