@@ -1,0 +1,480 @@
+import { sha256 } from './crypto';
+
+const API_BASE = './api';
+const TOKEN_KEY = 'epata_admin_jwt';
+
+export const api = {
+  getToken() {
+    return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
+  },
+
+  setToken(token, remember = false) {
+    if (remember) {
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      sessionStorage.setItem(TOKEN_KEY, token);
+    }
+  },
+
+  clearToken() {
+    sessionStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_KEY);
+  },
+
+  getAuthHeaders() {
+    const token = this.getToken();
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+      headers['X-Auth-Token'] = token;
+      headers['X-Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  },
+
+  async login(plainPassword, remember = true) {
+    const passwordHash = await sha256(plainPassword.trim());
+    const res = await fetch(`${API_BASE}/auth.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passwordHash })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Login failed.');
+    }
+
+    if (data.token) {
+      this.setToken(data.token, remember);
+    }
+    return data;
+  },
+
+  async verifyAuth() {
+    const token = this.getToken();
+    if (!token) return false;
+
+    try {
+      const res = await fetch(`${API_BASE}/auth.php${token ? `?token=${encodeURIComponent(token)}` : ''}`, {
+        method: 'GET',
+        headers: this.getAuthHeaders()
+      });
+      if (!res.ok) {
+        this.clearToken();
+        return false;
+      }
+      const data = await res.json();
+      if (data && data.success && data.authenticated) {
+        return true;
+      }
+      this.clearToken();
+      return false;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Fetch all chapters (with direct JSON fallback if PHP is not available)
+   */
+  async getChapters(params = {}) {
+    const queryObj = { ...params, _t: Date.now() };
+    const query = new URLSearchParams(queryObj).toString();
+    try {
+      const res = await fetch(`${API_BASE}/chapters.php?${query}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.data)) {
+          return data.data;
+        }
+      }
+    } catch (err) {
+      console.warn('PHP API not reachable, attempting direct JSON fallback:', err);
+    }
+
+    // Fallback directly to chapters.json
+    try {
+      const res = await fetch(`${API_BASE}/data/chapters.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) return data;
+      }
+    } catch {}
+
+    // Fallback directly to CSV if needed
+    try {
+      return await this.fetchCsvDirectly();
+    } catch {
+      return [];
+    }
+  },
+
+  async fetchCsvDirectly() {
+    const res = await fetch(`${API_BASE}/data/chapters.csv?_t=${Date.now()}`, {
+      cache: 'no-store'
+    });
+    if (!res.ok) return [];
+    const text = await res.text();
+    return this.parseCsv(text);
+  },
+
+  parseCsv(text) {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith('#'));
+    if (lines.length < 2) return [];
+
+    const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+    const results = [];
+
+    for (let i = 1; i < lines.length; i++) {
+      const values = lines[i].split(',').map(v => v.trim());
+      const row = {};
+      headers.forEach((h, idx) => {
+        row[h] = values[idx] || '';
+      });
+      if (!row.status) row.status = 'published';
+      results.push(row);
+    }
+    return results;
+  },
+
+  async importCsv(csvContent) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/chapters.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ action: 'import_csv', csvContent, token })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to import CSV.');
+    }
+    return data;
+  },
+
+  async createChapter(chapterData) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/chapters.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ ...chapterData, token })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to create chapter.');
+    }
+    return data;
+  },
+
+  async updateChapter(original, updated) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/chapters.php`, {
+      method: 'PUT',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ original, updated, token })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to update chapter.');
+    }
+    return data;
+  },
+
+  async toggleStatus(identifiers, newStatus) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/chapters.php`, {
+      method: 'PATCH',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ ...identifiers, status: newStatus, token })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to toggle status.');
+    }
+    return data;
+  },
+
+  async deleteChapter(identifiers) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/chapters.php`, {
+      method: 'DELETE',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ ...identifiers, token })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to delete chapter.');
+    }
+    return data;
+  },
+
+  async reorderChapters(chapters) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/chapters.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ action: 'reorder', chapters, token })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to reorder chapters.');
+    }
+    return data;
+  },
+
+  // ==========================================
+  // MASTER DATA: LANGUAGES, SUBJECTS, BATCHES
+  // ==========================================
+  async getMasterData() {
+    try {
+      const res = await fetch(`${API_BASE}/master.php?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.data) {
+          return data.data;
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch master data from PHP API, using fallback:', err);
+    }
+
+    // Direct JSON fallback
+    try {
+      const res = await fetch(`${API_BASE}/data/master_data.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) return await res.json();
+    } catch {}
+
+    return {
+      languages: [
+        { id: 'kannada', name: 'Kannada', status: 'active' },
+        { id: 'telugu', name: 'Telugu', status: 'active' },
+        { id: 'english', name: 'English', status: 'active' }
+      ],
+      subjects: [
+        { id: 'astrology', name: 'Astrology', language: 'kannada', status: 'active' },
+        { id: 'psychology', name: 'Psychology', language: 'telugu', status: 'active' }
+      ],
+      batches: [
+        { id: '2025', name: 'Batch 2025', status: 'active' },
+        { id: '2026', name: 'Batch 2026', status: 'active' }
+      ]
+    };
+  },
+
+  async saveMasterItem(entity, itemData, originalId = null) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/master.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        entity,
+        action: 'save',
+        data: itemData,
+        originalId,
+        token
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || `Failed to save ${entity} item.`);
+    }
+    return data;
+  },
+
+  async toggleMasterStatus(entity, id) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/master.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        entity,
+        action: 'toggle_status',
+        id,
+        token
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || `Failed to toggle status.`);
+    }
+    return data;
+  },
+
+  async deleteMasterItem(entity, id) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/master.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        entity,
+        action: 'delete',
+        id,
+        token
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || `Failed to delete item.`);
+    }
+    return data;
+  },
+
+  async reorderMasterItems(entity, items) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/master.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        entity,
+        action: 'reorder',
+        items,
+        token
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || `Failed to reorder ${entity}.`);
+    }
+    return data;
+  },
+
+  async getFullBackup() {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/backup.php${token ? `?token=${encodeURIComponent(token)}` : ''}`, {
+      method: 'GET',
+      headers: this.getAuthHeaders()
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to export backup.');
+    }
+    return data.data;
+  },
+
+  async restoreFullBackup(payload) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/backup.php${token ? `?token=${encodeURIComponent(token)}` : ''}`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(payload)
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to restore backup.');
+    }
+    return data;
+  },
+
+  // Live Classes Methods
+  async getLiveClasses() {
+    const res = await fetch(`${API_BASE}/live.php`, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' }
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to load live classes.');
+    }
+    return data.data || [];
+  },
+
+  async saveLiveClass(item, origId = null) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/live.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'save',
+        item,
+        origId,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to save live class.');
+    }
+    return data;
+  },
+
+  async deleteLiveClass(id) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/live.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'delete',
+        id,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to delete live class.');
+    }
+    return data;
+  },
+
+  async reorderLiveClasses(items) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/live.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'reorder',
+        items,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to reorder live classes.');
+    }
+    return data;
+  },
+
+  async importLiveClassesCSV(file) {
+    const token = this.getToken();
+    const formData = new FormData();
+    formData.append('csv_file', file);
+    if (token) formData.append('token', token);
+
+    const headers = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch(`${API_BASE}/live.php`, {
+      method: 'POST',
+      headers,
+      body: formData
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to import live classes CSV.');
+    }
+    return data;
+  },
+
+  getLiveClassesExportUrl() {
+    const token = this.getToken();
+    return `${API_BASE}/live.php?action=export_csv${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+  }
+};

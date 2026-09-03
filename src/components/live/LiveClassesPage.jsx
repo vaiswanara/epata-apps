@@ -1,0 +1,579 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Video, Calendar, Clock, User, ExternalLink, Copy, Check, ArrowLeft, Radio, BookOpen, AlertCircle, XCircle, AlertTriangle } from 'lucide-react';
+import { YoutubeIcon } from '../common/YoutubeIcon';
+
+export function LiveClassesPage({
+  liveClasses = [],
+  masterData = { languages: [], subjects: [] },
+  onBackToLibrary,
+  onGoHome,
+  onOpenVideos
+}) {
+  const [filterLang, setFilterLang] = useState('all');
+  const [filterSubject, setFilterSubject] = useState('all');
+  const [copiedId, setCopiedId] = useState(null);
+  const [currentTime, setCurrentTime] = useState(new Date());
+
+  // Keep a ticking clock every second for live countdown
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setCurrentTime(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Robust date parser supporting ISO (YYYY-MM-DD), Indian/UK (DD-MM-YYYY or DD/MM/YYYY), and standard dates
+  function parseDateString(dateStr) {
+    if (!dateStr || !dateStr.trim()) return null;
+    const str = dateStr.trim();
+
+    // 1. ISO format: YYYY-MM-DD or YYYY/MM/DD
+    const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+    if (isoMatch) {
+      const year = parseInt(isoMatch[1], 10);
+      const month = parseInt(isoMatch[2], 10) - 1;
+      const day = parseInt(isoMatch[3], 10);
+      return new Date(year, month, day);
+    }
+
+    // 2. Indian/UK format: DD-MM-YYYY or DD/MM/YYYY
+    const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+    if (dmyMatch) {
+      const day = parseInt(dmyMatch[1], 10);
+      const month = parseInt(dmyMatch[2], 10) - 1;
+      const year = parseInt(dmyMatch[3], 10);
+      return new Date(year, month, day);
+    }
+
+    // 3. Fallback standard parse
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) {
+      return parsed;
+    }
+    return null;
+  }
+
+  function parseTime(timeStr) {
+    if (!timeStr) return { hours: 7, minutes: 30 };
+    const match = timeStr.match(/(\d+):(\d+)\s*(AM|PM)?/i);
+    if (!match) return { hours: 7, minutes: 30 };
+    let hours = parseInt(match[1], 10);
+    const minutes = parseInt(match[2], 10);
+    const ampm = match[3] ? match[3].toUpperCase() : null;
+
+    if (ampm === 'PM' && hours < 12) hours += 12;
+    if (ampm === 'AM' && hours === 12) hours = 0;
+    return { hours, minutes };
+  }
+
+  // Parse exact next occurrence strictly from CSV data
+  const getNextOccurrence = (classItem) => {
+    const st = (classItem.status || 'active').toLowerCase().trim();
+
+    // STRICT: Do NOT count down to cancelled, postponed, or disabled sessions!
+    if (st === 'cancelled' || st === 'cancel' || st === 'postponed' || st === 'postpone' || st === 'inactive' || st === 'off') {
+      return null;
+    }
+
+    const now = currentTime;
+    const parsedTime = parseTime(classItem.time || '07:30 AM');
+    const durationMs = (classItem.duration_minutes || 90) * 60 * 1000;
+
+    // 1. If explicit date is provided in CSV (takes precedence)
+    if (classItem.date && classItem.date.trim()) {
+      const parsedDate = parseDateString(classItem.date);
+      if (parsedDate) {
+        parsedDate.setHours(parsedTime.hours, parsedTime.minutes, 0, 0);
+        // Only return if session end time hasn't passed
+        if (parsedDate.getTime() + durationMs > now.getTime()) {
+          return parsedDate;
+        }
+      }
+      return null;
+    }
+
+    // 2. Otherwise recurring day of week defined in CSV
+    const dayName = (classItem.day_of_week || '').toLowerCase().trim();
+    const dayMap = { sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6 };
+    if (dayMap[dayName] !== undefined) {
+      const targetDay = dayMap[dayName];
+      const target = new Date(now);
+      target.setHours(parsedTime.hours, parsedTime.minutes, 0, 0);
+
+      let daysToAdd = (targetDay - now.getDay() + 7) % 7;
+      if (daysToAdd === 0 && now.getTime() > target.getTime() + durationMs) {
+        daysToAdd = 7;
+      }
+      target.setDate(now.getDate() + daysToAdd);
+      return target;
+    }
+
+    return null;
+  };
+
+  // Find the next upcoming or currently live class strictly based on active CSV items
+  const { nextClass, nextClassDate, isLiveNow, timeRemaining } = useMemo(() => {
+    let nearest = null;
+    let nearestDate = null;
+    let currentlyLive = false;
+
+    liveClasses.forEach(item => {
+      const occ = getNextOccurrence(item);
+      if (!occ) return;
+
+      const durationMs = (item.duration_minutes || 90) * 60 * 1000;
+      const startTime = occ.getTime();
+      const endTime = startTime + durationMs;
+      const nowMs = currentTime.getTime();
+
+      // Check if session is happening right now (from 15 mins before start to endTime)
+      if (nowMs >= startTime - (15 * 60 * 1000) && nowMs <= endTime) {
+        nearest = item;
+        nearestDate = occ;
+        currentlyLive = true;
+        return;
+      }
+
+      if (!currentlyLive && occ.getTime() > nowMs) {
+        if (!nearestDate || occ.getTime() < nearestDate.getTime()) {
+          nearest = item;
+          nearestDate = occ;
+        }
+      }
+    });
+
+    let diff = 0;
+    if (nearestDate) {
+      diff = Math.max(0, nearestDate.getTime() - currentTime.getTime());
+    }
+
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
+    const minutes = Math.floor((diff / 1000 / 60) % 60);
+    const seconds = Math.floor((diff / 1000) % 60);
+
+    return {
+      nextClass: nearest,
+      nextClassDate: nearestDate,
+      isLiveNow: currentlyLive,
+      timeRemaining: { days, hours, minutes, seconds, totalMs: diff }
+    };
+  }, [liveClasses, currentTime]);
+
+  // Filtered classes for the grid
+  const filteredClasses = useMemo(() => {
+    return (liveClasses || []).filter(c => {
+      const st = (c.status || 'active').toLowerCase().trim();
+      if (st === 'inactive' || st === 'off') return false;
+      const matchLang = filterLang === 'all' || (c.language || '').toLowerCase() === filterLang.toLowerCase();
+      const matchSub = filterSubject === 'all' || (c.subject || '').toLowerCase() === filterSubject.toLowerCase();
+      return matchLang && matchSub;
+    });
+  }, [liveClasses, filterLang, filterSubject]);
+
+  const handleCopyLink = (item) => {
+    if (!item.meet_url) return;
+    navigator.clipboard.writeText(item.meet_url);
+    setCopiedId(item.id);
+    setTimeout(() => setCopiedId(null), 2500);
+  };
+
+  // Build Google Calendar Event URL
+  const getCalendarUrl = (item) => {
+    const occ = getNextOccurrence(item);
+    if (!occ) return '#';
+    const startStr = occ.toISOString().replace(/-|:|\.\d\d\d/g, '');
+    const endDate = new Date(occ.getTime() + (item.duration_minutes || 90) * 60 * 1000);
+    const endStr = endDate.toISOString().replace(/-|:|\.\d\d\d/g, '');
+
+    const title = encodeURIComponent(`e-PATA Live: ${item.title}`);
+    const details = encodeURIComponent(
+      `Live interactive class conducted by ${item.instructor || 'Vaiswanara'}.\n\nTopic: ${item.topic || item.title}\nGoogle Meet Link: ${item.meet_url || ''}\n\nJoin through e-PATA App.`
+    );
+    const location = encodeURIComponent(item.meet_url || 'Google Meet');
+
+    return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${startStr}/${endStr}&details=${details}&location=${location}`;
+  };
+
+  return (
+    <div className="live-page-container">
+      {/* Top Header */}
+      <header className="live-page-header">
+        <div className="live-header-content">
+          <div className="live-header-left">
+            <button
+              type="button"
+              className="live-btn-back"
+              onClick={onBackToLibrary || onGoHome}
+              title="Back"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="live-header-title-box">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span className="live-pulse-dot" />
+                <h1 className="live-page-title">Google Meet LIVE Classes</h1>
+              </div>
+              <p className="live-page-subtitle">
+                Interactive real-time study sessions & lectures with Vaiswanara
+              </p>
+            </div>
+          </div>
+
+          <div className="live-header-nav-actions">
+            {onBackToLibrary && (
+              <button className="live-header-btn" onClick={onBackToLibrary} title="Read Study Notes">
+                <BookOpen size={16} />
+                <span>Read Notes</span>
+              </button>
+            )}
+            {onOpenVideos && (
+              <button className="live-header-btn" onClick={onOpenVideos} title="Watch Videos">
+                <YoutubeIcon size={16} color="#e50914" />
+                <span>Videos</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="live-page-main">
+        {/* HERO COUNTDOWN / LIVE BANNER */}
+        {nextClass ? (
+          <section className={`live-hero-card ${isLiveNow ? 'is-live-pulse' : ''}`}>
+            <div className="live-hero-top-badge">
+              {isLiveNow ? (
+                <div className="live-status-pill live">
+                  <span className="live-dot-blink" />
+                  <span>🔴 SESSION IS LIVE NOW</span>
+                </div>
+              ) : (
+                <div className="live-status-pill upcoming">
+                  <Radio size={14} />
+                  <span>NEXT UPCOMING LIVE CLASS</span>
+                </div>
+              )}
+            </div>
+
+            <div className="live-hero-grid">
+              {/* Left Details */}
+              <div className="live-hero-info">
+                <div className="live-hero-meta-badges">
+                  <span className="meta-badge lang">{nextClass.language?.toUpperCase()}</span>
+                  <span className="meta-badge sub">{nextClass.subject?.toUpperCase()}</span>
+                  {nextClass.batch && <span className="meta-badge batch">Batch {nextClass.batch}</span>}
+                </div>
+
+                <h2 className="live-hero-title">{nextClass.title}</h2>
+                {nextClass.topic && (
+                  <p className="live-hero-topic">
+                    <strong>Topic:</strong> {nextClass.topic}
+                  </p>
+                )}
+
+                <div className="live-hero-details-row">
+                  <div className="detail-item">
+                    <Calendar size={16} className="detail-icon" />
+                    <span>
+                      {nextClassDate
+                        ? nextClassDate.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
+                        : nextClass.day_of_week}
+                    </span>
+                  </div>
+                  <div className="detail-item">
+                    <Clock size={16} className="detail-icon" />
+                    <span>{nextClass.time} IST ({nextClass.duration_minutes || 90} mins)</span>
+                  </div>
+                  <div className="detail-item">
+                    <User size={16} className="detail-icon" />
+                    <span>{nextClass.instructor || 'Vaiswanara'}</span>
+                  </div>
+                </div>
+
+                {/* Primary CTA Buttons */}
+                <div className="live-hero-actions">
+                  <a
+                    href={nextClass.meet_url || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-join-meet"
+                  >
+                    <Video size={19} />
+                    <span>{isLiveNow ? 'Join Live Class on Google Meet' : 'Open Google Meet Room'}</span>
+                    <ExternalLink size={15} style={{ marginLeft: 3 }} />
+                  </a>
+
+                  <a
+                    href={getCalendarUrl(nextClass)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-add-calendar"
+                    title="Add to Google Calendar reminder"
+                  >
+                    <Calendar size={16} />
+                    <span>Add to Calendar</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    className="btn-copy-meet"
+                    onClick={() => handleCopyLink(nextClass)}
+                    title="Copy Google Meet Link"
+                  >
+                    {copiedId === nextClass.id ? <Check size={16} color="#16a34a" /> : <Copy size={16} />}
+                    <span>{copiedId === nextClass.id ? 'Copied!' : 'Copy Link'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Countdown Boxes */}
+              <div className="live-hero-timer-col">
+                <div className="countdown-box-wrapper">
+                  <div className="countdown-header-label">
+                    {isLiveNow ? 'LIVE IN PROGRESS' : 'COUNTDOWN TO CLASS'}
+                  </div>
+
+                  {isLiveNow ? (
+                    <div className="live-indicator-hero">
+                      <div className="live-wave-bars">
+                        <span /><span /><span /><span /><span />
+                      </div>
+                      <div className="live-now-text">Class Started! Click Open Google Meet to Enter</div>
+                    </div>
+                  ) : (
+                    <div className="countdown-digits-row">
+                      <div className="countdown-digit-cell">
+                        <div className="digit-val">{String(timeRemaining.days).padStart(2, '0')}</div>
+                        <div className="digit-lbl">Days</div>
+                      </div>
+                      <div className="digit-separator">:</div>
+                      <div className="countdown-digit-cell">
+                        <div className="digit-val">{String(timeRemaining.hours).padStart(2, '0')}</div>
+                        <div className="digit-lbl">Hours</div>
+                      </div>
+                      <div className="digit-separator">:</div>
+                      <div className="countdown-digit-cell">
+                        <div className="digit-val">{String(timeRemaining.minutes).padStart(2, '0')}</div>
+                        <div className="digit-lbl">Minutes</div>
+                      </div>
+                      <div className="digit-separator">:</div>
+                      <div className="countdown-digit-cell highlight">
+                        <div className="digit-val">{String(timeRemaining.seconds).padStart(2, '0')}</div>
+                        <div className="digit-lbl">Seconds</div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="countdown-footer-note">
+                    🕒 All class timings are shown in <strong>Indian Standard Time (IST)</strong>.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <div className="no-live-scheduled-card">
+            <Radio size={36} color="var(--primary-color)" />
+            <h3 style={{ margin: '0.75rem 0 0.4rem 0', color: 'var(--text-primary)', fontWeight: 800 }}>
+              No Active Live Classes Scheduled
+            </h3>
+            <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+              Check back soon for upcoming session announcements or explore notes and recorded videos below.
+            </p>
+          </div>
+        )}
+
+        {/* SECTION: ALL WEEKLY SCHEDULES & SESSIONS */}
+        <section className="live-schedules-section">
+          <div className="schedules-header-bar">
+            <div>
+              <h2 className="schedules-section-title">Schedule & Live Sessions</h2>
+              <p className="schedules-section-desc">Weekly interactive classes conducted on Google Meet</p>
+            </div>
+
+            {/* Filter controls */}
+            <div className="schedules-filters">
+              <select
+                className="form-select live-filter-select"
+                value={filterLang}
+                onChange={(e) => setFilterLang(e.target.value)}
+              >
+                <option value="all">All Languages</option>
+                {(masterData.languages || []).map(l => (
+                  <option key={l.id} value={l.id}>{l.name}</option>
+                ))}
+              </select>
+
+              <select
+                className="form-select live-filter-select"
+                value={filterSubject}
+                onChange={(e) => setFilterSubject(e.target.value)}
+              >
+                <option value="all">All Subjects</option>
+                {(masterData.subjects || []).map(s => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Grid of Class Cards */}
+          <div className="live-cards-grid">
+            {filteredClasses.length > 0 ? (
+              filteredClasses.map((item) => {
+                const st = (item.status || 'active').toLowerCase().trim();
+                const isCancelled = st === 'cancelled' || st === 'cancel';
+                const isPostponed = st === 'postponed' || st === 'postpone';
+                const isItemNext = nextClass && nextClass.id === item.id;
+                const occ = getNextOccurrence(item);
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`live-class-card ${isItemNext && isLiveNow ? 'is-live-card' : ''} ${isCancelled ? 'is-cancelled-card' : ''} ${isPostponed ? 'is-postponed-card' : ''}`}
+                  >
+                    <div className="card-top-row">
+                      <div className="card-badges">
+                        <span className="card-badge lang">{item.language?.toUpperCase()}</span>
+                        <span className="card-badge sub">{item.subject?.toUpperCase()}</span>
+                        {item.batch && <span className="card-badge batch">Batch {item.batch}</span>}
+                      </div>
+
+                      {/* Status Badges */}
+                      {isCancelled ? (
+                        <span className="card-status-tag cancelled">
+                          <XCircle size={12} />
+                          <span>CANCELLED</span>
+                        </span>
+                      ) : isPostponed ? (
+                        <span className="card-status-tag postponed">
+                          <AlertTriangle size={12} />
+                          <span>POSTPONED</span>
+                        </span>
+                      ) : isItemNext && isLiveNow ? (
+                        <span className="card-live-now-badge">🔴 LIVE NOW</span>
+                      ) : (
+                        <span className="card-schedule-badge">
+                          {item.day_of_week || 'Scheduled'}
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="card-class-title">{item.title}</h3>
+
+                    {item.topic && (
+                      <p className="card-class-topic">{item.topic}</p>
+                    )}
+
+                    {/* Notice for Cancelled or Postponed */}
+                    {isCancelled && (
+                      <div className="card-notice-banner cancelled">
+                        <XCircle size={15} />
+                        <span>This class session has been cancelled.</span>
+                      </div>
+                    )}
+                    {isPostponed && (
+                      <div className="card-notice-banner postponed">
+                        <AlertTriangle size={15} />
+                        <span>This class session is postponed to a later date.</span>
+                      </div>
+                    )}
+
+                    <div className="card-meta-list">
+                      <div className="card-meta-item">
+                        <Calendar size={15} />
+                        <span>
+                          {item.date ? item.date : (
+                            occ
+                              ? `${item.day_of_week} (${occ.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`
+                              : item.day_of_week
+                          )}
+                        </span>
+                      </div>
+                      <div className="card-meta-item">
+                        <Clock size={15} />
+                        <span>{item.time} IST • {item.duration_minutes || 90} mins</span>
+                      </div>
+                      <div className="card-meta-item">
+                        <User size={15} />
+                        <span>{item.instructor || 'Vaiswanara'}</span>
+                      </div>
+                    </div>
+
+                    <div className="card-actions-footer">
+                      {isCancelled ? (
+                        <button className="btn-card-join disabled" disabled>
+                          <span>Class Cancelled</span>
+                        </button>
+                      ) : isPostponed ? (
+                        <button className="btn-card-join disabled" disabled>
+                          <span>Class Postponed</span>
+                        </button>
+                      ) : (
+                        <>
+                          <a
+                            href={item.meet_url || '#'}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn-card-join"
+                          >
+                            <Video size={16} />
+                            <span>Join on Meet</span>
+                            <ExternalLink size={13} style={{ marginLeft: 3 }} />
+                          </a>
+
+                          <a
+                            href={getCalendarUrl(item)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn-card-cal"
+                            title="Add to Google Calendar"
+                          >
+                            <Calendar size={15} />
+                          </a>
+
+                          <button
+                            type="button"
+                            className="btn-card-copy"
+                            onClick={() => handleCopyLink(item)}
+                            title="Copy Meeting Link"
+                          >
+                            {copiedId === item.id ? <Check size={15} color="#16a34a" /> : <Copy size={15} />}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <div className="no-filtered-classes">
+                <AlertCircle size={28} color="var(--text-muted)" />
+                <p>No live classes match your selected Language and Subject filter.</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* GUIDELINES & PROTOCOL FOR STUDENTS */}
+        <section className="live-guidelines-box">
+          <h3 className="guidelines-title">📌 Google Meet Classroom Guidelines for Students:</h3>
+          <ul className="guidelines-list">
+            <li>
+              <strong>Punctuality:</strong> Please join the Google Meet room 5-10 minutes before the scheduled start time to ensure stable audio & video connectivity.
+            </li>
+            <li>
+              <strong>Microphone Etiquette:</strong> Keep your microphone muted upon entry to minimize background feedback. You can unmute when invited during Q&A.
+            </li>
+            <li>
+              <strong>Interactive Doubt Clearing:</strong> Use the "Raise Hand" (✋) feature on Google Meet or the in-call chat box to ask questions directly to Guruji.
+            </li>
+            <li>
+              <strong>Recorded Lectures:</strong> All live sessions are recorded and subsequently uploaded to the <strong>Interactive Video Hub</strong> for later revision.
+            </li>
+          </ul>
+        </section>
+      </main>
+    </div>
+  );
+}

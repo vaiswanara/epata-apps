@@ -1,0 +1,235 @@
+import React, { useState, useEffect } from 'react';
+import { Download, CheckCircle, BookOpen, FileDown, ExternalLink, Link2 } from 'lucide-react';
+import { YoutubeIcon } from '../common/YoutubeIcon';
+import { docxService } from '../../services/docxService';
+import { pdfService } from '../../services/pdfService';
+import { getChapterExternalLinks } from '../../utils/resourceUtils';
+
+export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayVideo, onOpenResources }) {
+  const [isSaved, setIsSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const docxUrl = chapter.docx_url || chapter.url || chapter.doc_url || '';
+  const isDocx = Boolean(docxUrl) && !docxUrl.toLowerCase().endsWith('.pdf');
+  
+  const links = getChapterExternalLinks(chapter);
+  const hasExternal = links.length > 0;
+  const singleLink = links.length === 1 ? links[0] : null;
+
+  const videoUrl = chapter.video_url || chapter.youtube_url || '';
+  const hasVideo = Boolean(videoUrl.trim());
+  const hasAnyResource = isDocx || hasVideo || hasExternal;
+
+  const docKey = `epata_doc_${(docxUrl || chapter.chapter).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+  useEffect(() => {
+    try {
+      if (docxUrl) {
+        const offlineDoc = localStorage.getItem(docKey);
+        if (offlineDoc) setIsSaved(true);
+      }
+    } catch {}
+  }, [docKey, docxUrl]);
+
+  // Main primary click on Chapter Title
+  const handlePrimaryClick = (e) => {
+    if (isDocx) {
+      onRead(chapter);
+    } else if (hasExternal) {
+      if (links.length > 1 && onOpenResources) {
+        onOpenResources(chapter);
+      } else if (singleLink?.url) {
+        window.open(singleLink.viewerUrl || singleLink.url, '_blank', 'noopener');
+      }
+    }
+  };
+
+  // Explicit User-Initiated Download for Offline Reading in App (DOCX)
+  const handleToggleOffline = async (e) => {
+    e.stopPropagation();
+    if (!docxUrl || saving) return;
+
+    if (isSaved) {
+      const confirmRemove = window.confirm(`Remove "${chapter.chapter}" from offline downloads to free storage space?`);
+      if (confirmRemove) {
+        localStorage.removeItem(docKey);
+        setIsSaved(false);
+      }
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const doc = await docxService.loadFromUrl(docxUrl, chapter.title ? `${chapter.chapter}: ${chapter.title}` : chapter.chapter);
+      localStorage.setItem(docKey, JSON.stringify(doc));
+      setIsSaved(true);
+    } catch (err) {
+      alert('Could not download document for offline reading: ' + err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Generate / Download as Printable PDF from DOCX
+  const handleExportPdf = async (e) => {
+    e.stopPropagation();
+    if (!docxUrl || exportingPdf) return;
+
+    setExportingPdf(true);
+    try {
+      await pdfService.exportChapterToPdf(chapter);
+    } catch (err) {
+      alert('Could not generate PDF: ' + err.message);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  return (
+    <div className={`chapter-card ${hasVideo ? 'has-video' : ''} ${isSaved ? 'is-saved' : ''}`} style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+      {/* Row 1: Complete Chapter Name / Title (Full Width) */}
+      <div 
+        className="chapter-card-header-row" 
+        onClick={handlePrimaryClick}
+        style={{ width: '100%', cursor: (isDocx || hasExternal) ? 'pointer' : 'default' }}
+      >
+        <div className="chapter-card-title">
+          {chapter.title || chapter.chapter}
+        </div>
+      </div>
+
+      {/* Row 2: Chapter Keyword (KA01) on Left + Action Buttons on Right */}
+      <div className="chapter-card-bottom-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+        <div className="chapter-id-badge">{chapter.chapter}</div>
+
+        <div className="chapter-card-actions">
+          {/* 1. DOCX ACTIONS (Only shown if DOCX file exists) */}
+          {isDocx && (
+            <>
+              {/* Read DOCX Notes in 3D Reader */}
+              <button 
+                type="button"
+                className="btn-card-icon btn-read-icon" 
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRead(chapter);
+                }}
+                title={`Read Notes: ${chapter.chapter} - ${chapter.title || ''}`}
+                aria-label="Read Study Notes"
+              >
+                <BookOpen size={18} />
+              </button>
+
+              {/* Offline Download DOCX */}
+              <button
+                type="button"
+                className={`btn-card-icon btn-offline-card ${isSaved ? 'saved' : ''}`}
+                onClick={handleToggleOffline}
+                title={isSaved ? 'Downloaded (Click to remove from offline)' : 'Download for Offline Reading'}
+                disabled={saving}
+                aria-label="Download Offline"
+              >
+                {saving ? (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700 }}>...</span>
+                ) : isSaved ? (
+                  <CheckCircle size={18} />
+                ) : (
+                  <Download size={18} />
+                )}
+              </button>
+
+              {/* Generate / Download PDF from DOCX */}
+              <button
+                type="button"
+                className="btn-card-icon btn-pdf-icon"
+                onClick={handleExportPdf}
+                title={exportingPdf ? 'Generating PDF...' : `Download PDF Notes: ${chapter.chapter}`}
+                disabled={exportingPdf}
+                aria-label="Export PDF"
+              >
+                {exportingPdf ? (
+                  <span style={{ fontSize: '0.65rem', fontWeight: 700, color: '#d93025' }}>...</span>
+                ) : (
+                  <FileDown size={18} />
+                )}
+              </button>
+            </>
+          )}
+
+          {/* 2. YOUTUBE VIDEO ICON (Shown if video_url exists) */}
+          {hasVideo && (
+            <button
+              type="button"
+              className="btn-card-icon btn-video-icon"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlayVideo?.(chapter);
+              }}
+              title={`Watch Video: ${chapter.chapter} - ${chapter.title || ''}`}
+              aria-label="Play YouTube Video"
+            >
+              <YoutubeIcon size={18} color="currentColor" />
+            </button>
+          )}
+
+          {/* 3. EXTERNAL RESOURCE LINK(S) (Placed after YouTube Video) */}
+          {hasExternal && (
+            links.length > 1 ? (
+              // Multiple Links -> Open Resource Modal Popup
+              <button
+                type="button"
+                className="btn-card-icon btn-external-icon"
+                style={{ position: 'relative' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenResources?.(chapter);
+                }}
+                title={`View ${links.length} Study Resources: ${chapter.chapter}`}
+                aria-label="Open Study Resources"
+              >
+                <Link2 size={17} />
+                <span style={{
+                  position: 'absolute',
+                  top: -4,
+                  right: -4,
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  fontSize: '0.62rem',
+                  fontWeight: 800,
+                  width: 15,
+                  height: 15,
+                  borderRadius: '50%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  border: '1.5px solid var(--bg-surface)'
+                }}>
+                  {links.length}
+                </span>
+              </button>
+            ) : (
+              // Single Link -> Direct Native <a> Link for Safari & Mobile
+              <a
+                href={singleLink.viewerUrl || singleLink.url}
+                target="_blank"
+                rel="noopener"
+                className="btn-card-icon btn-external-icon"
+                onClick={(e) => e.stopPropagation()}
+                title={`${singleLink.title || 'Open Resource'}: ${chapter.chapter}`}
+                aria-label="Open External Resource"
+              >
+                <ExternalLink size={17} />
+              </a>
+            )
+          )}
+
+          {/* Placeholder if no document, video, or external link is attached */}
+          {!hasAnyResource && (
+            <span className="card-coming-soon-tag">Coming Soon</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

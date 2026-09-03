@@ -1,0 +1,44 @@
+[
+    {
+        "id": "live-01",
+        "title": "Mana:Shaastra (Psychology) Interactive Live Session",
+        "subject": "psychology",
+        "language": "kannada",
+        "batch": "2023",
+        "day_of_week": "Saturday",
+        "time": "07:30 AM",
+        "duration_minutes": 60,
+        "meet_url": "https://meet.google.com/epata-psych-kan",
+        "instructor": "Vaiswanara",
+        "topic": "Mental patterns, dynamic consciousness & holistic psychology",
+        "status": "active"
+    },
+    {
+        "id": "live-02",
+        "title": "Jyotisha (Vedic Astrology) - Kannada Interactive Class",
+        "subject": "astrology",
+        "language": "kannada",
+        "batch": "2025",
+        "day_of_week": "Sunday",
+        "time": "07:30 AM",
+        "duration_minutes": 60,
+        "meet_url": "https://meet.google.com/epata-astro-kan",
+        "instructor": "Vaiswanara",
+        "topic": "Kundali Chakra, Bhava analysis & planetary influences",
+        "status": "active"
+    },
+    {
+        "id": "live-03",
+        "title": "Jyotisha (Vedic Astrology) - Telugu Interactive Class",
+        "subject": "astrology",
+        "language": "telugu",
+        "batch": "2025",
+        "day_of_week": "Sunday",
+        "time": "08:00 PM",
+        "duration_minutes": 60,
+        "meet_url": "https://meet.google.com/epata-astro-tel",
+        "instructor": "Vaiswanara",
+        "topic": "Vedic Astrology principles, Gochara & predictive fundamentals",
+        "status": "active"
+    }
+]

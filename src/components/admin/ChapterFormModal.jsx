@@ -1,0 +1,346 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { X, Save, AlertCircle, Plus, Trash2, Link2, ExternalLink } from 'lucide-react';
+import { getChapterExternalLinks } from '../../utils/resourceUtils';
+
+export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, masterData }) {
+  const languages = useMemo(() => {
+    return (masterData?.languages || []).filter(l => (l.status || 'active') === 'active');
+  }, [masterData]);
+
+  const allSubjects = useMemo(() => {
+    return (masterData?.subjects || []).filter(s => (s.status || 'active') === 'active');
+  }, [masterData]);
+
+  const batches = useMemo(() => {
+    return (masterData?.batches || []).filter(b => (b.status || 'active') === 'active');
+  }, [masterData]);
+
+  const [formData, setFormData] = useState({
+    language: '',
+    subject: '',
+    batch: '',
+    chapter: '',
+    title: '',
+    docx_url: '',
+    video_url: '',
+    status: 'ON'
+  });
+
+  const [externalLinks, setExternalLinks] = useState([]);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (chapterToEdit) {
+      setFormData({
+        language: chapterToEdit.language || '',
+        subject: chapterToEdit.subject || '',
+        batch: chapterToEdit.batch || '',
+        chapter: chapterToEdit.chapter || '',
+        title: chapterToEdit.title || '',
+        docx_url: chapterToEdit.docx_url || chapterToEdit.url || chapterToEdit.doc_url || '',
+        video_url: chapterToEdit.video_url || chapterToEdit.youtube_url || '',
+        status: (chapterToEdit.status || '').toUpperCase() === 'OFF' || (chapterToEdit.status || '').toLowerCase() === 'draft' ? 'OFF' : 'ON'
+      });
+
+      const parsedLinks = getChapterExternalLinks(chapterToEdit);
+      setExternalLinks(parsedLinks.length > 0 ? parsedLinks : [{ title: '', url: '' }]);
+    } else {
+      const defaultLang = languages[0]?.id || 'kannada';
+      const defaultSub = allSubjects.find(s => !s.language || s.language === 'all' || s.language === defaultLang)?.id || allSubjects[0]?.id || 'astrology';
+      const defaultBatch = batches[0]?.id || '2025';
+
+      setFormData({
+        language: defaultLang,
+        subject: defaultSub,
+        batch: defaultBatch,
+        chapter: '',
+        title: '',
+        docx_url: '',
+        video_url: '',
+        status: 'ON'
+      });
+      setExternalLinks([{ title: '', url: '' }]);
+    }
+    setError('');
+  }, [chapterToEdit, isOpen, languages, allSubjects, batches]);
+
+  // Subjects filtered for the currently selected language
+  const availableSubjects = useMemo(() => {
+    if (!formData.language) return allSubjects;
+    return allSubjects.filter(s => !s.language || s.language === 'all' || s.language === formData.language);
+  }, [allSubjects, formData.language]);
+
+  // Auto-select valid subject if language changes
+  const handleLanguageChange = (e) => {
+    const newLang = e.target.value;
+    const firstMatchingSubject = allSubjects.find(s => !s.language || s.language === 'all' || s.language === newLang)?.id || allSubjects[0]?.id || '';
+    setFormData(prev => ({
+      ...prev,
+      language: newLang,
+      subject: firstMatchingSubject
+    }));
+  };
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData(prev => ({
+      ...prev,
+      [name]: value
+    }));
+  };
+
+  // External Link handlers
+  const handleAddLink = () => {
+    setExternalLinks(prev => [...prev, { title: '', url: '' }]);
+  };
+
+  const handleLinkChange = (index, field, value) => {
+    setExternalLinks(prev => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: value };
+      return updated;
+    });
+  };
+
+  const handleRemoveLink = (index) => {
+    setExternalLinks(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+
+    if (!formData.chapter.trim()) {
+      setError('Chapter ID is required (e.g. KA01, KA02)');
+      return;
+    }
+
+    if (!formData.language || !formData.subject || !formData.batch) {
+      setError('Language, Subject and Batch are mandatory.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      // Filter clean external links
+      const cleanLinks = externalLinks
+        .map(l => ({ title: l.title.trim(), url: l.url.trim() }))
+        .filter(l => Boolean(l.url));
+
+      const payload = {
+        ...formData,
+        external_links: cleanLinks,
+        external_url: cleanLinks[0]?.url || ''
+      };
+
+      await onSave(payload, chapterToEdit);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Failed to save chapter.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 620 }}>
+        <div className="modal-header">
+          <h2 className="modal-title">
+            {chapterToEdit ? `Edit Chapter: ${chapterToEdit.chapter}` : 'Add New Chapter'}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
+
+        {error && (
+          <div className="modal-error-banner" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 1.5rem 1rem' }}>
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="modal-form">
+          <div className="form-row-3">
+            <div className="form-group">
+              <label className="form-label">Language *</label>
+              <select
+                name="language"
+                className="form-select"
+                value={formData.language}
+                onChange={handleLanguageChange}
+                required
+              >
+                {languages.map(l => (
+                  <option key={l.id} value={l.id}>{l.name || l.id}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Subject *</label>
+              <select
+                name="subject"
+                className="form-select"
+                value={formData.subject}
+                onChange={handleChange}
+                required
+              >
+                {availableSubjects.map(s => (
+                  <option key={s.id} value={s.id}>{s.name || s.id}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Batch *</label>
+              <select
+                name="batch"
+                className="form-select"
+                value={formData.batch}
+                onChange={handleChange}
+                required
+              >
+                {batches.map(b => (
+                  <option key={b.id} value={b.id}>{b.name || b.id}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="form-row-2">
+            <div className="form-group" style={{ flex: '0 0 140px' }}>
+              <label className="form-label">Chapter ID *</label>
+              <input
+                type="text"
+                name="chapter"
+                className="form-input"
+                placeholder="e.g. KA01"
+                value={formData.chapter}
+                onChange={handleChange}
+                required
+              />
+            </div>
+
+            <div className="form-group" style={{ flex: 1 }}>
+              <label className="form-label">Chapter Title</label>
+              <input
+                type="text"
+                name="title"
+                className="form-input"
+                placeholder="e.g. Introduction to Astrology"
+                value={formData.title}
+                onChange={handleChange}
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">DOCX Notes URL (Optional)</label>
+            <input
+              type="url"
+              name="docx_url"
+              className="form-input"
+              placeholder="https://epata2.pages.dev/.../KA01.docx"
+              value={formData.docx_url}
+              onChange={handleChange}
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">YouTube Video URL (Optional)</label>
+            <input
+              type="url"
+              name="video_url"
+              className="form-input"
+              placeholder="https://www.youtube.com/watch?v=..."
+              value={formData.video_url}
+              onChange={handleChange}
+            />
+          </div>
+
+          {/* Multiple External Links / Study Resources Section */}
+          <div className="form-group" style={{ background: 'var(--bg-app)', padding: '1rem', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+              <label className="form-label" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#0284c7' }}>
+                <Link2 size={15} />
+                <span>External Links & Resources (PDF, Websites, etc.)</span>
+              </label>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleAddLink}
+                style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+              >
+                <Plus size={13} />
+                <span>Add Resource</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {externalLinks.map((link, idx) => (
+                <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Title (e.g. Notes PDF / Reference)"
+                    value={link.title}
+                    onChange={(e) => handleLinkChange(idx, 'title', e.target.value)}
+                    style={{ flex: '0 0 160px', fontSize: '0.82rem' }}
+                  />
+                  <input
+                    type="url"
+                    className="form-input"
+                    placeholder="URL: https://epata2.pages.dev/...pdf"
+                    value={link.url}
+                    onChange={(e) => handleLinkChange(idx, 'url', e.target.value)}
+                    style={{ flex: 1, fontSize: '0.82rem' }}
+                  />
+                  {externalLinks.length > 1 && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => handleRemoveLink(idx)}
+                      title="Remove this link"
+                      style={{ color: '#d93025', padding: '0.35rem' }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label className="form-label">Status (ON / OFF)</label>
+            <select
+              name="status"
+              className="form-select"
+              value={(formData.status || '').toUpperCase() === 'OFF' || (formData.status || '').toLowerCase() === 'draft' ? 'OFF' : 'ON'}
+              onChange={handleChange}
+            >
+              <option value="ON">ON (Visible to Students)</option>
+              <option value="OFF">OFF (Hidden / Draft)</option>
+            </select>
+          </div>
+
+          <div className="modal-actions">
+            <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-primary" disabled={saving}>
+              <Save size={16} style={{ display: 'inline', marginRight: 6 }} />
+              <span>{saving ? 'Saving...' : 'Save Chapter'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

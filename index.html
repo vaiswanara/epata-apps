@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    
+    <!-- PWA & iOS Settings -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="e-PATA" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="512x512" href="icons/icon-512.png" />
+    
+    <title>e-PATA Study Reader</title>
+
+    <!-- Preload Splash Logo for Instant 0ms First Paint -->
+    <link rel="preload" href="icons/icon-512.png" as="image" />
+    <link rel="apple-touch-startup-image" href="icons/icon-512.png" />
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+Tamma+2:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&family=Lora:ital,wght@0,400;0,600;1,400&family=Mallanna&family=Noto+Sans+Kannada:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&family=Outfit:wght@500;600;700;800;900&family=Suravaram&display=swap" />
+
+    <style>
+      /* Immediate Splash Screen Styles */
+      #pwa-splash-screen {
+        position: fixed;
+        inset: 0;
+        background: #ffffff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        z-index: 9999999;
+        transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1), transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.5s;
+      }
+      .splash-content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        animation: splashPop 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      }
+      .splash-logo {
+        width: 150px;
+        height: 150px;
+        border-radius: 0;
+        box-shadow: none;
+        background: transparent;
+        object-fit: contain;
+        margin-bottom: 16px;
+      }
+      .splash-title {
+        font-family: 'Outfit', 'Inter', system-ui, -apple-system, sans-serif;
+        font-size: 30px;
+        font-weight: 900;
+        color: #1a73e8;
+        letter-spacing: -0.5px;
+        margin: 0;
+        line-height: 1.1;
+      }
+      .splash-subtitle {
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: #5f6368;
+        margin-top: 6px;
+        letter-spacing: 0.2px;
+      }
+      .splash-spinner {
+        position: absolute;
+        bottom: max(36px, env(safe-area-inset-bottom, 36px));
+        width: 28px;
+        height: 28px;
+        border: 2.5px solid rgba(26, 115, 232, 0.15);
+        border-top-color: #1a73e8;
+        border-radius: 50%;
+        animation: splashSpin 0.85s linear infinite;
+      }
+      @keyframes splashPop {
+        0% { opacity: 0; transform: scale(0.85) translateY(10px); }
+        100% { opacity: 1; transform: scale(1) translateY(0); }
+      }
+      @keyframes splashSpin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Immediate 1st-Paint Splash Screen for iOS & PWA -->
+    <div id="pwa-splash-screen">
+      <div class="splash-content">
+        <img class="splash-logo" src="icons/icon-512.png" alt="e-PATA Logo" />
+        <h1 class="splash-title">e-PATA</h1>
+        <div class="splash-subtitle">Digital Study Reader</div>
+      </div>
+      <div class="splash-spinner"></div>
+    </div>
+
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('sw.js').catch(err => {
+            console.log('SW registration note:', err);
+          });
+        });
+      }
+    </script>
+  </body>
+</html>
