@@ -294,6 +294,125 @@ export function BackupRestoreManager({ chapters, masterData, onRefresh, showFeed
           </button>
         </div>
       </div>
+
+      {/* Section 3: Spreadsheet Tools (CSV Export & Import) */}
+      <div style={{
+        marginTop: '1.75rem',
+        background: 'var(--bg-surface)',
+        borderRadius: '18px',
+        border: '1px solid var(--border-color)',
+        padding: '1.5rem'
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem' }}>
+          <div style={{
+            width: 44,
+            height: 44,
+            borderRadius: 12,
+            background: 'rgba(30, 142, 62, 0.1)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}>
+            <FileText size={22} color="#16a34a" />
+          </div>
+          <div>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>Spreadsheet Tools (CSV Export & Import)</h3>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Manage chapters and live class schedules via Excel/CSV spreadsheets</span>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem', marginTop: '1.25rem' }}>
+          {/* Chapters CSV Card */}
+          <div style={{
+            background: 'var(--bg-app)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: '14px',
+            padding: '1.15rem'
+          }}>
+            <h4 style={{ margin: '0 0 0.35rem 0', fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>Chapters Spreadsheet</h4>
+            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+              Export all {chapters?.length || 0} chapters to CSV, or batch import a spreadsheet of new study notes.
+            </p>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <a
+                href={typeof api.getExportUrl === 'function' ? api.getExportUrl() : './api/export.php'}
+                className="btn-secondary"
+                style={{ flex: 1, minWidth: 120, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.75rem', textDecoration: 'none' }}
+              >
+                <DownloadCloud size={14} style={{ marginRight: 4 }} />
+                <span>Export CSV</span>
+              </a>
+              <label className="btn-secondary" style={{ flex: 1, minWidth: 120, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.75rem', cursor: 'pointer', margin: 0 }}>
+                <UploadCloud size={14} style={{ marginRight: 4 }} />
+                <span>Import CSV</span>
+                <input
+                  type="file"
+                  accept=".csv"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    try {
+                      showFeedback('Importing chapters CSV...');
+                      const res = await api.importCsv(file);
+                      showFeedback(res.message || 'Chapters imported successfully!');
+                      if (onRefresh) await onRefresh();
+                    } catch (err) {
+                      showFeedback(err.message || 'Failed to import CSV.', 'error');
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Live Classes CSV Card */}
+          <div style={{
+            background: 'var(--bg-app)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: '14px',
+            padding: '1.15rem'
+          }}>
+            <h4 style={{ margin: '0 0 0.35rem 0', fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)' }}>Live Classes Schedule CSV</h4>
+            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+              Export weekly live schedules or import a calendar of Google Meet & YouTube Live sessions.
+            </p>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <a
+                href={typeof api.getLiveClassesExportUrl === 'function' ? api.getLiveClassesExportUrl() : './api/live.php?action=export_csv'}
+                className="btn-secondary"
+                style={{ flex: 1, minWidth: 120, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.75rem', textDecoration: 'none' }}
+              >
+                <DownloadCloud size={14} style={{ marginRight: 4 }} />
+                <span>Export CSV</span>
+              </a>
+              <label className="btn-secondary" style={{ flex: 1, minWidth: 120, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.75rem', cursor: 'pointer', margin: 0 }}>
+                <UploadCloud size={14} style={{ marginRight: 4 }} />
+                <span>Import CSV</span>
+                <input
+                  type="file"
+                  accept=".csv"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    try {
+                      showFeedback('Importing live classes CSV...');
+                      const res = await api.importLiveClassesCSV(file);
+                      showFeedback(res.message || 'Live classes imported successfully!');
+                      if (onRefresh) await onRefresh();
+                    } catch (err) {
+                      showFeedback(err.message || 'Failed to import live classes CSV.', 'error');
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -142,8 +142,23 @@ export const api = {
     return results;
   },
 
-  async importCsv(csvContent) {
+  getExportUrl() {
     const token = this.getToken();
+    return `${API_BASE}/export.php${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+  },
+
+  async importCsv(csvInput) {
+    const token = this.getToken();
+    let csvContent = csvInput;
+    if (csvInput instanceof File || (typeof Blob !== 'undefined' && csvInput instanceof Blob)) {
+      csvContent = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = () => reject(new Error('Failed to read CSV file'));
+        reader.readAsText(csvInput);
+      });
+    }
+
     const res = await fetch(`${API_BASE}/chapters.php`, {
       method: 'POST',
       headers: this.getAuthHeaders(),

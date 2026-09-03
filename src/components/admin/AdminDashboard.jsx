@@ -2,7 +2,8 @@ import React, { useState, useMemo } from 'react';
 import { 
   Plus, Download, ArrowLeft, LogOut, Search, Edit2, Trash2, 
   Eye, ArrowUp, ArrowDown, CheckCircle2, AlertCircle, Layers, BookOpen, 
-  Globe, BookMarked, Calendar, List, FileText, ExternalLink, Database, Video 
+  Globe, BookMarked, Calendar, List, FileText, ExternalLink, Database, Video,
+  LayoutDashboard, Settings, Radio
 } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { ChapterFormModal } from './ChapterFormModal';
@@ -24,7 +25,10 @@ export function AdminDashboard({
   onLogout,
   onPreviewChapter
 }) {
-  const [activeTab, setActiveTab] = useState('chapters'); // 'chapters' | 'languages' | 'subjects' | 'batches'
+  // Main Tabs: 'general' | 'notes' | 'live' | 'settings'
+  const [mainTab, setMainTab] = useState('notes');
+  // Notes & Videos Sub-Tabs: 'chapters' | 'languages' | 'subjects' | 'batches'
+  const [notesSubTab, setNotesSubTab] = useState('chapters');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterLang, setFilterLang] = useState('all');
@@ -329,24 +333,9 @@ export function AdminDashboard({
           </div>
 
           <div className="admin-header-actions">
-            <button className="btn-secondary" onClick={handleDownloadCsv} title="Export CSV Spreadsheet">
-              <Download size={14} style={{ display: 'inline', marginRight: 5 }} />
-              <span>Export CSV</span>
-            </button>
-
-            <button className="btn-secondary" onClick={handleFullBackupJson} title="Export Complete System Backup (JSON)">
-              <Download size={14} style={{ display: 'inline', marginRight: 5 }} />
-              <span>Backup JSON</span>
-            </button>
-
-            <label className="btn-secondary btn-restore-label" title="Import CSV or Restore JSON Backup">
-              <Plus size={14} style={{ display: 'inline', marginRight: 5 }} />
-              <span>Import / Restore</span>
-              <input type="file" accept=".json,.csv" onChange={handleRestoreFile} style={{ display: 'none' }} />
-            </label>
-
-            <button className="icon-btn btn-admin-logout" onClick={onLogout} title="Log Out of Admin">
-              <LogOut size={18} />
+            <button className="btn-secondary btn-admin-logout" onClick={onLogout} title="Log Out of Admin">
+              <LogOut size={16} />
+              <span>Logout</span>
             </button>
           </div>
         </div>
@@ -372,85 +361,180 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* Stats Pills */}
-        <div className="admin-stats-pills">
-          <div className="stat-pill" onClick={() => setActiveTab('chapters')} style={{ cursor: 'pointer' }}>
-            <div className="stat-val">{stats.total}</div>
-            <div className="stat-lbl">Total Chapters</div>
-          </div>
-          <div className="stat-pill" onClick={() => setActiveTab('chapters')} style={{ cursor: 'pointer' }}>
-            <div className="stat-val" style={{ color: 'var(--success-color)' }}>{stats.published}</div>
-            <div className="stat-lbl">Published</div>
-          </div>
-          <div className="stat-pill" onClick={() => setActiveTab('languages')} style={{ cursor: 'pointer' }}>
-            <div className="stat-val" style={{ color: '#f2994a' }}>{stats.langCount} Lang • {stats.subCount} Sub</div>
-            <div className="stat-lbl">{stats.batchCount} Batches</div>
-          </div>
-          <div className="stat-pill" onClick={() => setActiveTab('live')} style={{ cursor: 'pointer' }}>
-            <div className="stat-val" style={{ color: '#0284c7' }}>{stats.liveCount}</div>
-            <div className="stat-lbl">Live Classes</div>
-          </div>
-        </div>
-
-        {/* 4 Tabs Navigation Bar */}
-        <div className="admin-tabs-bar">
+        {/* Main Tabs Navigation Bar (General, Notes & Videos, Live, Settings) */}
+        <div className="admin-main-tabs-bar">
           <button
             type="button"
-            className={`admin-tab-chip ${activeTab === 'chapters' ? 'active' : ''}`}
-            onClick={() => setActiveTab('chapters')}
+            className={`admin-main-tab-chip ${mainTab === 'general' ? 'active' : ''}`}
+            onClick={() => setMainTab('general')}
           >
-            <List size={16} />
-            <span>1. Chapters ({chapters.length})</span>
+            <LayoutDashboard size={17} />
+            <span>General</span>
           </button>
 
           <button
             type="button"
-            className={`admin-tab-chip ${activeTab === 'languages' ? 'active' : ''}`}
-            onClick={() => setActiveTab('languages')}
+            className={`admin-main-tab-chip ${mainTab === 'notes' ? 'active' : ''}`}
+            onClick={() => setMainTab('notes')}
           >
-            <Globe size={16} />
-            <span>2. Languages ({languagesList.length})</span>
+            <BookOpen size={17} />
+            <span>Notes & Videos</span>
+            <span className="tab-counter-badge">{chapters.length}</span>
           </button>
 
           <button
             type="button"
-            className={`admin-tab-chip ${activeTab === 'subjects' ? 'active' : ''}`}
-            onClick={() => setActiveTab('subjects')}
+            className={`admin-main-tab-chip ${mainTab === 'live' ? 'active' : ''}`}
+            onClick={() => setMainTab('live')}
           >
-            <BookMarked size={16} />
-            <span>3. Subjects ({subjectsList.length})</span>
+            <Radio size={17} />
+            <span>Live</span>
+            {liveClasses.length > 0 && <span className="tab-counter-badge live-badge">{liveClasses.length}</span>}
           </button>
 
           <button
             type="button"
-            className={`admin-tab-chip ${activeTab === 'batches' ? 'active' : ''}`}
-            onClick={() => setActiveTab('batches')}
+            className={`admin-main-tab-chip ${mainTab === 'settings' ? 'active' : ''}`}
+            onClick={() => setMainTab('settings')}
           >
-            <Calendar size={16} />
-            <span>4. Batches ({batchesList.length})</span>
-          </button>
-
-          <button
-            type="button"
-            className={`admin-tab-chip ${activeTab === 'live' ? 'active' : ''}`}
-            onClick={() => setActiveTab('live')}
-          >
-            <Video size={16} />
-            <span>5. Live Classes ({liveClasses.length})</span>
-          </button>
-
-          <button
-            type="button"
-            className={`admin-tab-chip ${activeTab === 'backup' ? 'active' : ''}`}
-            onClick={() => setActiveTab('backup')}
-          >
-            <Database size={16} />
-            <span>6. Backup & Restore</span>
+            <Settings size={17} />
+            <span>Settings</span>
           </button>
         </div>
 
-        {/* Tab 1: Chapters Table */}
-        {activeTab === 'chapters' && (
+        {/* Notes & Videos Sub-Tabs Bar */}
+        {mainTab === 'notes' && (
+          <div className="admin-sub-tabs-bar">
+            <button
+              type="button"
+              className={`admin-sub-tab-chip ${notesSubTab === 'chapters' ? 'active' : ''}`}
+              onClick={() => setNotesSubTab('chapters')}
+            >
+              <List size={15} />
+              <span>1. Chapters ({chapters.length})</span>
+            </button>
+
+            <button
+              type="button"
+              className={`admin-sub-tab-chip ${notesSubTab === 'languages' ? 'active' : ''}`}
+              onClick={() => setNotesSubTab('languages')}
+            >
+              <Globe size={15} />
+              <span>2. Languages ({languagesList.length})</span>
+            </button>
+
+            <button
+              type="button"
+              className={`admin-sub-tab-chip ${notesSubTab === 'subjects' ? 'active' : ''}`}
+              onClick={() => setNotesSubTab('subjects')}
+            >
+              <BookMarked size={15} />
+              <span>3. Subjects ({subjectsList.length})</span>
+            </button>
+
+            <button
+              type="button"
+              className={`admin-sub-tab-chip ${notesSubTab === 'batches' ? 'active' : ''}`}
+              onClick={() => setNotesSubTab('batches')}
+            >
+              <Calendar size={15} />
+              <span>4. Batches ({batchesList.length})</span>
+            </button>
+          </div>
+        )}
+
+        {/* 1. GENERAL TAB (Dashboard Overview & Shortcuts) */}
+        {mainTab === 'general' && (
+          <div className="admin-general-dashboard">
+            {/* Stats Overview */}
+            <div className="admin-stats-pills">
+              <div className="stat-pill" onClick={() => { setMainTab('notes'); setNotesSubTab('chapters'); }} style={{ cursor: 'pointer' }} title="View Chapters">
+                <div className="stat-val">{stats.total}</div>
+                <div className="stat-lbl">Total Chapters</div>
+              </div>
+              <div className="stat-pill" onClick={() => { setMainTab('notes'); setNotesSubTab('chapters'); }} style={{ cursor: 'pointer' }} title="View Published Chapters">
+                <div className="stat-val" style={{ color: 'var(--success-color)' }}>{stats.published}</div>
+                <div className="stat-lbl">Published</div>
+              </div>
+              <div className="stat-pill" onClick={() => { setMainTab('notes'); setNotesSubTab('languages'); }} style={{ cursor: 'pointer' }} title="View Languages & Taxonomy">
+                <div className="stat-val" style={{ color: '#f2994a' }}>{stats.langCount} Lang • {stats.subCount} Sub</div>
+                <div className="stat-lbl">{stats.batchCount} Batches</div>
+              </div>
+              <div className="stat-pill" onClick={() => setMainTab('live')} style={{ cursor: 'pointer' }} title="View Live Classes">
+                <div className="stat-val" style={{ color: '#0284c7' }}>{stats.liveCount}</div>
+                <div className="stat-lbl">Live Classes</div>
+              </div>
+            </div>
+
+            {/* Quick Administration Hub */}
+            <div className="general-quick-hub">
+              <div className="quick-hub-header">
+                <h3 className="quick-hub-title">Quick Administration Hub</h3>
+                <p className="quick-hub-desc">Direct shortcuts to manage curriculum, live interactive sessions, and data</p>
+              </div>
+
+              <div className="quick-hub-grid">
+                <div className="quick-hub-card" onClick={() => { setMainTab('notes'); setNotesSubTab('chapters'); }}>
+                  <div className="quick-hub-icon-box blue">
+                    <BookOpen size={24} />
+                  </div>
+                  <div className="quick-hub-card-content">
+                    <h4>Study Notes & Chapters</h4>
+                    <p>Browse, edit, search, and manage all {chapters.length} study chapters, video links, and study materials.</p>
+                  </div>
+                  <span className="quick-hub-action-link">Manage Chapters →</span>
+                </div>
+
+                <div className="quick-hub-card" onClick={() => setMainTab('live')}>
+                  <div className="quick-hub-icon-box rose">
+                    <Radio size={24} />
+                  </div>
+                  <div className="quick-hub-card-content">
+                    <h4>Google Meet & YouTube Live</h4>
+                    <p>Schedule weekend live sessions, configure timings, and manage live meeting URLs.</p>
+                  </div>
+                  <span className="quick-hub-action-link">Manage Live Classes →</span>
+                </div>
+
+                <div className="quick-hub-card" onClick={() => { setMainTab('notes'); setNotesSubTab('languages'); }}>
+                  <div className="quick-hub-icon-box orange">
+                    <Globe size={24} />
+                  </div>
+                  <div className="quick-hub-card-content">
+                    <h4>Curriculum & Taxonomy</h4>
+                    <p>Configure Languages ({languagesList.length}), Subjects ({subjectsList.length}), and Batches ({batchesList.length}).</p>
+                  </div>
+                  <span className="quick-hub-action-link">Manage Taxonomy →</span>
+                </div>
+
+                <div className="quick-hub-card" onClick={() => setMainTab('settings')}>
+                  <div className="quick-hub-icon-box green">
+                    <Settings size={24} />
+                  </div>
+                  <div className="quick-hub-card-content">
+                    <h4>Backup & System Settings</h4>
+                    <p>One-click JSON system backups, restore from archives, and CSV spreadsheet tools.</p>
+                  </div>
+                  <span className="quick-hub-action-link">Open Settings →</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Storage & Health Banner */}
+            <div className="system-health-banner">
+              <div className="health-status-indicator">
+                <span className="health-dot online" />
+                <span>e-PATA Storage Online & Active</span>
+              </div>
+              <div className="health-meta-info">
+                <span>Database: Portable JSON Files (chapters.json, master_data.json, live_classes.json)</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 2. NOTES & VIDEOS: Tab 1 Chapters Table */}
+        {mainTab === 'notes' && notesSubTab === 'chapters' && (
           <div className="admin-table-card">
             <div className="admin-controls-bar">
               <div className="search-input-box">
@@ -681,7 +765,7 @@ export function AdminDashboard({
         )}
 
         {/* Tab 2: Languages Manager */}
-        {activeTab === 'languages' && (
+        {mainTab === 'notes' && notesSubTab === 'languages' && (
           <div className="admin-table-card">
             <LanguageManager
               languages={languagesList}
@@ -692,7 +776,7 @@ export function AdminDashboard({
         )}
 
         {/* Tab 3: Subjects Manager */}
-        {activeTab === 'subjects' && (
+        {mainTab === 'notes' && notesSubTab === 'subjects' && (
           <div className="admin-table-card">
             <SubjectManager
               subjects={subjectsList}
@@ -704,7 +788,7 @@ export function AdminDashboard({
         )}
 
         {/* Tab 4: Batches Manager */}
-        {activeTab === 'batches' && (
+        {mainTab === 'notes' && notesSubTab === 'batches' && (
           <div className="admin-table-card">
             <BatchManager
               batches={batchesList}
@@ -718,7 +802,7 @@ export function AdminDashboard({
         )}
 
         {/* Tab 5: Live Classes Manager */}
-        {activeTab === 'live' && (
+        {mainTab === 'live' && (
           <div className="admin-table-card">
             <LiveClassManager
               liveClasses={liveClasses}
@@ -731,8 +815,8 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* Tab 6: Backup & Restore Manager */}
-        {activeTab === 'backup' && (
+        {/* Tab 6: Settings & Backup / Restore Manager */}
+        {mainTab === 'settings' && (
           <div className="admin-table-card">
             <BackupRestoreManager
               chapters={chapters}
