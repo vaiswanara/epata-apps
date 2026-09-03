@@ -384,6 +384,11 @@ export const api = {
     return data.data;
   },
 
+  getBackupDownloadUrl() {
+    const token = this.getToken();
+    return `${API_BASE}/backup.php?download=true${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+  },
+
   async restoreFullBackup(payload) {
     const token = this.getToken();
     const res = await fetch(`${API_BASE}/backup.php${token ? `?token=${encodeURIComponent(token)}` : ''}`, {

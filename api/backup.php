@@ -55,9 +55,18 @@ try {
 
         // If requested as download attachment
         if (isset($_GET['download']) && $_GET['download'] === 'true') {
-            $filename = 'epata_full_backup_' . date('Y-m-d_His') . '.json';
+            $dateStr = date('Y-m-d');
+            $filename = "epata_full_backup_{$dateStr}.json";
+            if (ob_get_level()) {
+                ob_end_clean();
+            }
             header('Content-Type: application/json; charset=UTF-8');
             header('Content-Disposition: attachment; filename="' . $filename . '"');
+            header('Content-Description: File Transfer');
+            header('Content-Transfer-Encoding: binary');
+            header('Cache-Control: no-cache, no-store, must-revalidate');
+            header('Pragma: no-cache');
+            header('Expires: 0');
             echo json_encode($backup, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
             exit();
         }

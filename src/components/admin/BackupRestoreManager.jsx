@@ -13,25 +13,58 @@ export function BackupRestoreManager({ chapters, masterData, onRefresh, showFeed
   const handleDownloadBackup = async () => {
     setDownloading(true);
     try {
-      const backupData = await api.getFullBackup();
-      const jsonString = JSON.stringify(backupData, null, 2);
-      const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      
-      const a = document.createElement('a');
-      a.href = url;
       const dateStr = new Date().toISOString().slice(0, 10);
-      a.download = `epata_full_backup_${dateStr}.json`;
+      const filename = `epata_full_backup_${dateStr}.json`;
+
+      // Method A: Direct server attachment download with Content-Disposition (guaranteed .json extension)
+      const downloadUrl = api.getBackupDownloadUrl();
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = downloadUrl;
+      a.setAttribute('download', filename);
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
 
-      showFeedback('Full backup downloaded successfully!');
+      setTimeout(() => {
+        try {
+          document.body.removeChild(a);
+        } catch {}
+        setDownloading(false);
+      }, 1200);
+
+      showFeedback('Full backup (.json) downloaded successfully!');
     } catch (err) {
-      showFeedback(err.message || 'Failed to download backup.', 'error');
-    } finally {
-      setDownloading(false);
+      // Method B: Client-side Blob Fallback with 4000ms delayed revoke
+      try {
+        const backupData = await api.getFullBackup();
+        const jsonString = JSON.stringify(backupData, null, 2);
+        const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8;' });
+        const url = window.URL.createObjectURL(blob);
+        
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        const dateStr = new Date().toISOString().slice(0, 10);
+        const filename = `epata_full_backup_${dateStr}.json`;
+        a.setAttribute('download', filename);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        
+        setTimeout(() => {
+          try {
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+          } catch {}
+        }, 4000);
+
+        showFeedback('Full backup (.json) downloaded successfully!');
+      } catch (blobErr) {
+        showFeedback(blobErr.message || 'Failed to download backup.', 'error');
+      } finally {
+        setDownloading(false);
+      }
     }
   };
 
@@ -336,6 +369,7 @@ export function BackupRestoreManager({ chapters, masterData, onRefresh, showFeed
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <a
                 href={typeof api.getExportUrl === 'function' ? api.getExportUrl() : './api/export.php'}
+                download="epata_chapters.csv"
                 className="btn-secondary"
                 style={{ flex: 1, minWidth: 120, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.75rem', textDecoration: 'none' }}
               >
@@ -381,6 +415,7 @@ export function BackupRestoreManager({ chapters, masterData, onRefresh, showFeed
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <a
                 href={typeof api.getLiveClassesExportUrl === 'function' ? api.getLiveClassesExportUrl() : './api/live.php?action=export_csv'}
+                download="epata_live_classes.csv"
                 className="btn-secondary"
                 style={{ flex: 1, minWidth: 120, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.75rem', textDecoration: 'none' }}
               >
