@@ -1,30 +1,33 @@
 import React, { useState } from 'react';
-import { Plus, Edit2, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, X } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { api } from '../../services/api';
 
-export function SubjectManager({ subjects, languages, onRefresh, showFeedback }) {
+export function SubjectManager({ subjects = [], languages = [], onRefresh, showFeedback }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [form, setForm] = useState({ id: '', name: '', language: '', status: 'active' });
+  const [form, setForm] = useState({ id: '', name: '', language: 'kannada', status: 'active' });
   const [saving, setSaving] = useState(false);
   const [filterLang, setFilterLang] = useState('all');
 
   const [itemToDelete, setItemToDelete] = useState(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
-  const filtered = subjects.filter(s => filterLang === 'all' || !s.language || s.language === 'all' || s.language === filterLang);
+  const filtered = subjects.filter(s => {
+    if (filterLang === 'all') return true;
+    return (s.language || '').toLowerCase() === filterLang.toLowerCase();
+  });
 
   const handleMove = async (sub, direction) => {
-    const currentFilteredIdx = filtered.findIndex(s => s.id === sub.id);
+    const currentFilteredIdx = filtered.findIndex(s => s.id === sub.id && s.language === sub.language);
     const targetFilteredIdx = direction === 'up' ? currentFilteredIdx - 1 : currentFilteredIdx + 1;
     if (targetFilteredIdx < 0 || targetFilteredIdx >= filtered.length) return;
 
     const targetSub = filtered[targetFilteredIdx];
 
     const newItems = [...subjects];
-    const idxA = newItems.findIndex(s => s.id === sub.id);
-    const idxB = newItems.findIndex(s => s.id === targetSub.id);
+    const idxA = newItems.findIndex(s => s.id === sub.id && s.language === sub.language);
+    const idxB = newItems.findIndex(s => s.id === targetSub.id && s.language === targetSub.language);
     if (idxA === -1 || idxB === -1) return;
 
     const temp = newItems[idxA];
@@ -45,7 +48,7 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
     setForm({
       id: '',
       name: '',
-      language: languages[0]?.id || 'all',
+      language: filterLang !== 'all' ? filterLang : (languages[0]?.id || 'kannada'),
       status: 'active'
     });
     setModalOpen(true);
@@ -56,7 +59,7 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
     setForm({
       id: sub.id,
       name: sub.name,
-      language: sub.language || 'all',
+      language: sub.language || 'kannada',
       status: sub.status || 'active'
     });
     setModalOpen(true);
@@ -68,7 +71,12 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
 
     setSaving(true);
     try {
-      await api.saveMasterItem('subjects', form, editingItem ? editingItem.id : null);
+      await api.saveMasterItem(
+        'subjects',
+        form,
+        editingItem ? editingItem.id : null,
+        editingItem ? { language: editingItem.language } : null
+      );
       showFeedback(`Subject "${form.name}" saved successfully.`);
       setModalOpen(false);
       await onRefresh();
@@ -81,7 +89,7 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
 
   const handleToggle = async (sub) => {
     try {
-      await api.toggleMasterStatus('subjects', sub.id);
+      await api.toggleMasterStatus('subjects', { id: sub.id, language: sub.language });
       showFeedback(`Status for "${sub.name}" updated.`);
       await onRefresh();
     } catch (err) {
@@ -97,7 +105,7 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
   const executeDelete = async () => {
     if (!itemToDelete) return;
     try {
-      await api.deleteMasterItem('subjects', itemToDelete.id);
+      await api.deleteMasterItem('subjects', { id: itemToDelete.id, language: itemToDelete.language });
       showFeedback(`Subject "${itemToDelete.name}" deleted successfully.`);
       setDeleteModalOpen(false);
       setItemToDelete(null);
@@ -109,10 +117,11 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
 
   return (
     <div>
+      {/* Top Header with Filter */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
           <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)' }}>Subjects Master</h2>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Manage study subjects associated with each language</p>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Manage curriculum subjects filtered by Language</p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
@@ -135,14 +144,15 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
         </div>
       </div>
 
+      {/* Subjects Table */}
       <div className="admin-table-wrapper">
         <table className="admin-table">
           <thead>
             <tr>
               <th style={{ width: 40 }}>Order</th>
-              <th>Subject ID</th>
+              <th>Subject Code / ID</th>
               <th>Display Name</th>
-              <th>Assigned Language</th>
+              <th>Language</th>
               <th>Status</th>
               <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
@@ -151,9 +161,10 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
             {filtered.length > 0 ? (
               filtered.map((s, idx) => {
                 const isActive = (s.status || 'active') === 'active';
-                const langObj = languages.find(l => l.id === s.language);
+                const langObj = languages.find(l => (l.id || '').toLowerCase() === (s.language || '').toLowerCase());
+
                 return (
-                  <tr key={s.id}>
+                  <tr key={`${s.language}_${s.id}`}>
                     <td>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <button
@@ -181,11 +192,16 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
                     <td style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{s.id}</td>
                     <td style={{ fontWeight: 600 }}>{s.name}</td>
                     <td>
-                      {s.language === 'all' || !s.language ? (
-                        <span style={{ color: '#0284c7', fontWeight: 600, fontSize: '0.82rem' }}>All Languages</span>
-                      ) : (
-                        langObj ? langObj.name : s.language
-                      )}
+                      <span style={{ 
+                        fontSize: '0.76rem', 
+                        padding: '2px 8px', 
+                        borderRadius: '12px', 
+                        background: 'var(--bg-card-header)', 
+                        border: '1px solid var(--border-color)',
+                        fontWeight: 600
+                      }}>
+                        {langObj?.name || s.language}
+                      </span>
                     </td>
                     <td>
                       <button
@@ -223,11 +239,36 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
       {/* Add / Edit Modal */}
       {modalOpen && (
         <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem' }}>
-              {editingItem ? 'Edit Subject' : 'Add New Subject'}
-            </h3>
-            <form onSubmit={handleSubmit}>
+          <div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <h2 className="modal-title">
+                {editingItem ? 'Edit Subject' : 'Add New Subject'}
+              </h2>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="modal-form">
+              <div className="form-group">
+                <label className="form-label">Language *</label>
+                <select
+                  className="form-select"
+                  value={form.language}
+                  onChange={(e) => setForm({ ...form, language: e.target.value })}
+                  required
+                >
+                  {languages.map(l => (
+                    <option key={l.id} value={l.id}>{l.name}</option>
+                  ))}
+                </select>
+              </div>
+
               <div className="form-group">
                 <label className="form-label">Subject Code / ID (e.g. astrology, psychology) *</label>
                 <input
@@ -248,21 +289,6 @@ export function SubjectManager({ subjects, languages, onRefresh, showFeedback })
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   required
                 />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Language *</label>
-                <select
-                  className="form-select"
-                  value={form.language || 'all'}
-                  onChange={(e) => setForm({ ...form, language: e.target.value })}
-                  required
-                >
-                  <option value="all">All Languages (Universal)</option>
-                  {languages.map(l => (
-                    <option key={l.id} value={l.id}>{l.name}</option>
-                  ))}
-                </select>
               </div>
 
               <div className="form-group">

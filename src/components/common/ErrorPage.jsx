@@ -49,6 +49,10 @@ export function ErrorPage({
             src="icons/icon-512.png" 
             alt="e-PATA Logo" 
             className="error-app-logo"
+            onError={(e) => {
+              e.target.onerror = null;
+              e.target.src = 'logo.png';
+            }}
           />
         </div>
 

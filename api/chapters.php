@@ -1,10 +1,11 @@
 <?php
 /**
  * e-PATA Study Reader - Chapters CRUD API
- * Single Source of Truth: /api/data/chapters.json
+ * High-Performance SQLite Backend with Automatic CSV & JSON Dual-Sync
  */
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/db.php';
 
 function normalizeChapterStatus($status) {
     $s = strtoupper(trim((string)$status));
@@ -14,131 +15,83 @@ function normalizeChapterStatus($status) {
     return 'ON';
 }
 
-/**
- * Helper to read chapters from JSON with automatic migration from CSV if JSON doesn't exist
- */
-function readChaptersFromJSON($filePath) {
-    if (file_exists($filePath)) {
-        $content = @file_get_contents($filePath);
-        $data = json_decode($content, true);
-        if (is_array($data)) {
-            foreach ($data as &$c) {
-                $c['status'] = normalizeChapterStatus($c['status'] ?? 'ON');
-            }
-            return $data;
-        }
+function formatChapterOutput($row) {
+    $row['status'] = normalizeChapterStatus($row['status'] ?? 'ON');
+    $extUrl = trim($row['external_url'] ?? '');
+    $links = [];
+    if (!empty($extUrl)) {
+        $defTitle = preg_match('/\.pdf(\?|$)/i', $extUrl) ? 'PDF' : 'Study Resource';
+        $links = [['title' => $defTitle, 'url' => $extUrl]];
     }
-
-    // Fallback: If JSON is not present, import from legacy CSV if it exists
-    $csvPath = dirname($filePath) . '/chapters.csv';
-    if (file_exists($csvPath)) {
-        $lines = file($csvPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if ($lines && count($lines) >= 2) {
-            $headers = str_getcsv(trim(array_shift($lines)));
-            $headers = array_map(function($h) { return strtolower(trim($h)); }, $headers);
-            $chapters = [];
-            foreach ($lines as $line) {
-                $line = trim($line);
-                if ($line === '' || $line[0] === '#') continue;
-                $values = str_getcsv($line);
-                $entry = [];
-                foreach ($headers as $index => $header) {
-                    $entry[$header] = isset($values[$index]) ? trim($values[$index]) : '';
-                }
-                $entry['status'] = normalizeChapterStatus($entry['status'] ?? 'ON');
-                $chapters[] = $entry;
-            }
-            // Save as JSON immediately
-            writeChaptersToJSON($filePath, $chapters);
-            return $chapters;
-        }
-    }
-
-    return [];
-}
-
-/**
- * Helper to write chapters array to JSON with file locking and backup
- */
-function writeChaptersToJSON($filePath, $chapters) {
-    $dir = dirname($filePath);
-    if (!is_dir($dir)) {
-        @mkdir($dir, 0755, true);
-    }
-
-    // Create backup first
-    if (file_exists($filePath)) {
-        $backupPath = $dir . '/chapters.backup.json';
-        @copy($filePath, $backupPath);
-    }
-
-    // Normalize all statuses before write
-    foreach ($chapters as &$c) {
-        $c['status'] = normalizeChapterStatus($c['status'] ?? 'ON');
-    }
-
-    $jsonContent = json_encode($chapters, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    $res = @file_put_contents($filePath, $jsonContent, LOCK_EX);
-
-    if ($res === false) {
-        $err = error_get_last();
-        throw new Exception('Unable to open JSON file for writing: ' . ($err['message'] ?? 'Permission denied.'));
-    }
-
-    @chmod($filePath, 0664);
-
-    // Auto-sync paired data file between root api/data and dist/api/data in local dev
-    $altPaths = [
-        dirname(dirname(__DIR__)) . '/api/data/chapters.json',
-        dirname(dirname(__DIR__)) . '/dist/api/data/chapters.json'
-    ];
-    foreach ($altPaths as $alt) {
-        $realAlt = realpath(dirname($alt));
-        $realTarget = realpath(dirname($filePath));
-        if ($realAlt && $realAlt !== $realTarget && is_dir($realAlt)) {
-            @file_put_contents($realAlt . '/chapters.json', $jsonContent, LOCK_EX);
-        }
-    }
-
-    return true;
+    $row['external_links'] = $links;
+    return $row;
 }
 
 $method = $_SERVER['REQUEST_METHOD'];
 
 try {
+    $db = getDB();
+
     // ==========================================
     // GET: Public or Filtered Chapters List
     // ==========================================
     if ($method === 'GET') {
-        $chapters = readChaptersFromJSON(DATA_FILE_PATH);
-
         $lang = isset($_GET['lang']) ? strtolower(trim($_GET['lang'])) : (isset($_GET['language']) ? strtolower(trim($_GET['language'])) : '');
         $subject = isset($_GET['subject']) ? strtolower(trim($_GET['subject'])) : '';
         $batch = isset($_GET['batch']) ? strtolower(trim($_GET['batch'])) : '';
         $chapter = isset($_GET['chapter']) ? strtolower(trim($_GET['chapter'])) : '';
         $onlyPublished = isset($_GET['published']) ? filter_var($_GET['published'], FILTER_VALIDATE_BOOLEAN) : false;
 
-        $filtered = array_values(array_filter($chapters, function($c) use ($lang, $subject, $batch, $chapter, $onlyPublished) {
-            $cLang = strtolower(isset($c['language']) ? $c['language'] : (isset($c['lang']) ? $c['lang'] : ''));
-            $cSub = strtolower(isset($c['subject']) ? $c['subject'] : '');
-            $cBatch = strtolower(isset($c['batch']) ? $c['batch'] : '');
-            $cChap = strtolower(isset($c['chapter']) ? $c['chapter'] : '');
-            $cStatus = normalizeChapterStatus(isset($c['status']) ? $c['status'] : 'ON');
+        $sql = 'SELECT id, chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status 
+                FROM chapters WHERE 1=1';
+        $params = [];
 
-            if ($onlyPublished && $cStatus !== 'ON') return false;
-            if ($lang && $cLang !== $lang) return false;
-            if ($subject && $cSub !== $subject) return false;
-            if ($batch && $cBatch !== $batch) return false;
-            if ($chapter && $cChap !== $chapter) return false;
+        if ($lang) {
+            $sql .= ' AND LOWER(language) = :lang';
+            $params[':lang'] = $lang;
+        }
+        if ($subject) {
+            $sql .= ' AND LOWER(subject) = :subject';
+            $params[':subject'] = $subject;
+        }
+        if ($batch) {
+            $sql .= ' AND LOWER(batch) = :batch';
+            $params[':batch'] = $batch;
+        }
+        if ($chapter) {
+            $sql .= ' AND LOWER(chapter) = :chapter';
+            $params[':chapter'] = $chapter;
+        }
+        if ($onlyPublished) {
+            $sql .= " AND status = 'ON'";
+        }
 
-            return true;
-        }));
+        $sql .= ' ORDER BY sort_order ASC, id ASC';
 
-        echo json_encode([
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $formatted = array_map('formatChapterOutput', $rows);
+
+        $response = [
             'success' => true,
-            'count' => count($filtered),
-            'data' => $filtered
-        ]);
+            'count' => count($formatted),
+            'data' => $formatted
+        ];
+
+        if (isset($_GET['debug'])) {
+            $response['debug'] = [
+                'resolved_data_dir' => getDataDirectory(),
+                'db_path' => getDBPath(),
+                'db_exists' => file_exists(getDBPath()),
+                'db_size' => @filesize(getDBPath()),
+                'doc_root' => $_SERVER['DOCUMENT_ROOT'] ?? '',
+                'dir' => __DIR__
+            ];
+        }
+
+        echo json_encode($response);
         exit();
     }
 
@@ -149,8 +102,6 @@ try {
 
     $rawInput = file_get_contents('php://input');
     $data = json_decode($rawInput, true);
-
-    $chapters = readChaptersFromJSON(DATA_FILE_PATH);
 
     // ==========================================
     // POST: Create New Chapter, Reorder, Import CSV, or Delete Fallback
@@ -169,12 +120,37 @@ try {
                 echo json_encode(['success' => false, 'message' => 'Chapters array is required for reordering.']);
                 exit();
             }
-            writeChaptersToJSON(DATA_FILE_PATH, $data['chapters']);
-            echo json_encode(['success' => true, 'message' => 'Chapters reordered successfully.']);
-            exit();
+
+            $db->beginTransaction();
+            try {
+                $stmt = $db->prepare('
+                    UPDATE chapters 
+                    SET sort_order = :order 
+                    WHERE LOWER(chapter) = :chapter 
+                      AND LOWER(language) = :lang 
+                      AND LOWER(subject) = :sub 
+                      AND LOWER(batch) = :batch
+                ');
+                foreach ($data['chapters'] as $idx => $c) {
+                    $stmt->execute([
+                        ':order' => $idx,
+                        ':chapter' => strtolower(trim($c['chapter'] ?? '')),
+                        ':lang' => strtolower(trim($c['language'] ?? $c['lang'] ?? '')),
+                        ':sub' => strtolower(trim($c['subject'] ?? '')),
+                        ':batch' => strtolower(trim($c['batch'] ?? ''))
+                    ]);
+                }
+                $db->commit();
+                syncSecondaryBackups($db);
+                echo json_encode(['success' => true, 'message' => 'Chapters reordered successfully.']);
+                exit();
+            } catch (Exception $e) {
+                $db->rollBack();
+                throw $e;
+            }
         }
 
-        // Action: Import CSV into JSON
+        // Action: Import CSV into SQLite
         if (isset($data['action']) && $data['action'] === 'import_csv') {
             if (empty($data['csvContent'])) {
                 http_response_code(400);
@@ -209,28 +185,51 @@ try {
                     if (empty($entry['external_url'])) {
                         $entry['external_url'] = $entry['pdf_url'] ?? $entry['link_url'] ?? '';
                     }
-                    unset($entry['url']);
-                    unset($entry['doc_url']);
-                    unset($entry['pdf_url']);
-                    unset($entry['link_url']);
                     $importedChapters[] = $entry;
                 }
             }
-            writeChaptersToJSON(DATA_FILE_PATH, $importedChapters);
 
-            // Automatically sync master data with newly imported chapters
-            $masterFilePath = defined('MASTER_FILE_PATH') ? MASTER_FILE_PATH : (__DIR__ . '/data/master_data.json');
-            $masterData = file_exists($masterFilePath) ? (json_decode(@file_get_contents($masterFilePath), true) ?: []) : [];
-            if (syncMasterDataWithChapters($masterData, $importedChapters)) {
-                @file_put_contents($masterFilePath, json_encode($masterData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-                $altMaster = dirname(dirname(__DIR__)) . '/dist/api/data/master_data.json';
-                if (is_dir(dirname($altMaster))) {
-                    @file_put_contents($altMaster, json_encode($masterData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-                }
+            if (empty($importedChapters)) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'No valid chapter rows found in CSV.']);
+                exit();
             }
 
-            echo json_encode(['success' => true, 'message' => count($importedChapters) . ' chapters imported successfully into JSON database.', 'count' => count($importedChapters)]);
-            exit();
+            $db->beginTransaction();
+            try {
+                // Clear existing and bulk insert in single transaction
+                $db->exec('DELETE FROM chapters');
+                $stmt = $db->prepare('
+                    INSERT INTO chapters (chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                foreach ($importedChapters as $idx => $c) {
+                    $stmt->execute([
+                        trim($c['chapter']),
+                        trim($c['title'] ?? ''),
+                        strtolower(trim($c['language'] ?? 'kannada')),
+                        strtolower(trim($c['subject'] ?? 'astrology')),
+                        trim($c['batch'] ?? '2025'),
+                        trim($c['docx_url'] ?? ''),
+                        trim($c['video_url'] ?? ''),
+                        trim($c['external_url'] ?? ''),
+                        $idx,
+                        normalizeChapterStatus($c['status'] ?? 'ON')
+                    ]);
+                }
+                $db->commit();
+                syncSecondaryBackups($db);
+
+                echo json_encode([
+                    'success' => true,
+                    'message' => count($importedChapters) . ' chapters imported successfully into SQLite database.',
+                    'count' => count($importedChapters)
+                ]);
+                exit();
+            } catch (Exception $e) {
+                $db->rollBack();
+                throw $e;
+            }
         }
 
         // Action: Delete (POST fallback)
@@ -246,28 +245,27 @@ try {
                 exit();
             }
 
-            $initialCount = count($chapters);
-            $chapters = array_values(array_filter($chapters, function($c) use ($lang, $subject, $batch, $chapter) {
-                $cLang = strtolower(trim($c['language'] ?? $c['lang'] ?? ''));
-                $cSub = strtolower(trim($c['subject'] ?? ''));
-                $cBatch = strtolower(trim($c['batch'] ?? ''));
-                $cChap = strtolower(trim($c['chapter'] ?? ''));
+            $delStmt = $db->prepare('
+                DELETE FROM chapters 
+                WHERE LOWER(chapter) = :chapter
+                  AND (:lang = "" OR LOWER(language) = :lang)
+                  AND (:sub = "" OR LOWER(subject) = :sub)
+                  AND (:batch = "" OR LOWER(batch) = :batch)
+            ');
+            $delStmt->execute([
+                ':chapter' => $chapter,
+                ':lang' => $lang,
+                ':sub' => $subject,
+                ':batch' => $batch
+            ]);
 
-                $matchLang = !$lang || $cLang === $lang;
-                $matchSub = !$subject || $cSub === $subject;
-                $matchBatch = !$batch || $cBatch === $batch;
-                $matchChap = $cChap === $chapter;
-
-                return !($matchLang && $matchSub && $matchBatch && $matchChap);
-            }));
-
-            if (count($chapters) === $initialCount) {
+            if ($delStmt->rowCount() === 0) {
                 http_response_code(404);
                 echo json_encode(['success' => false, 'message' => 'Chapter not found to delete.']);
                 exit();
             }
 
-            writeChaptersToJSON(DATA_FILE_PATH, $chapters);
+            syncSecondaryBackups($db);
             echo json_encode(['success' => true, 'message' => 'Chapter deleted successfully.']);
             exit();
         }
@@ -292,13 +290,50 @@ try {
             exit();
         }
 
-        $external_links = isset($data['external_links']) && is_array($data['external_links']) ? $data['external_links'] : [];
-        if (empty($external_links) && !empty($external_url)) {
-            $defTitle = preg_match('/\.pdf(\?|$)/i', $external_url) ? 'PDF' : 'Study Resource';
-            $external_links = [['title' => $defTitle, 'url' => $external_url]];
+        // Duplicate check
+        $checkStmt = $db->prepare('
+            SELECT COUNT(*) FROM chapters 
+            WHERE LOWER(language) = ? AND LOWER(subject) = ? AND LOWER(batch) = ? AND LOWER(chapter) = ?
+        ');
+        $checkStmt->execute([$language, $subject, strtolower($batch), strtolower($chapter)]);
+        if ($checkStmt->fetchColumn() > 0) {
+            http_response_code(409);
+            echo json_encode([
+                'success' => false,
+                'message' => "Chapter '{$chapter}' already exists for {$language} > {$subject} > {$batch}. Please choose a unique Chapter ID or Edit the existing one."
+            ]);
+            exit();
         }
 
-        $newChapter = [
+        // Max sort order
+        $orderStmt = $db->prepare('
+            SELECT COALESCE(MAX(sort_order), -1) + 1 FROM chapters 
+            WHERE LOWER(language) = ? AND LOWER(subject) = ? AND LOWER(batch) = ?
+        ');
+        $orderStmt->execute([$language, $subject, strtolower($batch)]);
+        $nextOrder = $orderStmt->fetchColumn();
+
+        $insStmt = $db->prepare('
+            INSERT INTO chapters (chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ');
+        $insStmt->execute([
+            $chapter,
+            $title,
+            $language,
+            $subject,
+            $batch,
+            $docx_url,
+            $video_url,
+            $external_url,
+            $nextOrder,
+            $status
+        ]);
+
+        syncSecondaryBackups($db);
+
+        $newChapter = formatChapterOutput([
+            'id' => $db->lastInsertId(),
             'language' => $language,
             'subject' => $subject,
             'batch' => $batch,
@@ -307,29 +342,8 @@ try {
             'docx_url' => $docx_url,
             'video_url' => $video_url,
             'external_url' => $external_url,
-            'external_links' => $external_links,
             'status' => $status
-        ];
-
-        // Check duplicate on creating new chapter
-        foreach ($chapters as $c) {
-            $cLang = strtolower($c['language'] ?? $c['lang'] ?? '');
-            $cSub = strtolower($c['subject'] ?? '');
-            $cBatch = strtolower($c['batch'] ?? '');
-            $cChap = strtolower($c['chapter'] ?? '');
-
-            if ($cLang === $language && $cSub === $subject && $cBatch === strtolower($batch) && $cChap === strtolower($chapter)) {
-                http_response_code(409);
-                echo json_encode([
-                    'success' => false,
-                    'message' => "Chapter '{$chapter}' already exists for {$language} > {$subject} > {$batch}. Please choose a unique Chapter ID or Edit the existing one."
-                ]);
-                exit();
-            }
-        }
-
-        $chapters[] = $newChapter;
-        writeChaptersToJSON(DATA_FILE_PATH, $chapters);
+        ]);
 
         http_response_code(201);
         echo json_encode([
@@ -358,80 +372,70 @@ try {
         $origBatch = strtolower(trim($orig['batch'] ?? ''));
         $origChap = strtolower(trim($orig['chapter'] ?? ''));
 
-        $foundIndex = -1;
-        // Pass 1: exact match on all 4 fields
-        foreach ($chapters as $index => $c) {
-            $cLang = strtolower(trim($c['language'] ?? $c['lang'] ?? ''));
-            $cSub = strtolower(trim($c['subject'] ?? ''));
-            $cBatch = strtolower(trim($c['batch'] ?? ''));
-            $cChap = strtolower(trim($c['chapter'] ?? ''));
+        // Find existing chapter
+        $findStmt = $db->prepare('
+            SELECT * FROM chapters 
+            WHERE LOWER(chapter) = :chap 
+              AND (:lang = "" OR LOWER(language) = :lang)
+              AND (:sub = "" OR LOWER(subject) = :sub)
+              AND (:batch = "" OR LOWER(batch) = :batch)
+            LIMIT 1
+        ');
+        $findStmt->execute([
+            ':chap' => $origChap,
+            ':lang' => $origLang,
+            ':sub' => $origSub,
+            ':batch' => $origBatch
+        ]);
+        $existing = $findStmt->fetch();
 
-            if ($cLang === $origLang && $cSub === $origSub && $cBatch === $origBatch && $cChap === $origChap) {
-                $foundIndex = $index;
-                break;
-            }
-        }
-
-        // Pass 2: fallback match on chapter + batch
-        if ($foundIndex === -1 && $origChap !== '') {
-            foreach ($chapters as $index => $c) {
-                $cChap = strtolower(trim($c['chapter'] ?? ''));
-                $cBatch = strtolower(trim($c['batch'] ?? ''));
-                if ($cChap === $origChap && (!$origBatch || $cBatch === $origBatch)) {
-                    $foundIndex = $index;
-                    break;
-                }
-            }
-        }
-
-        // Pass 3: fallback match on chapter only (if unique)
-        if ($foundIndex === -1 && $origChap !== '') {
-            foreach ($chapters as $index => $c) {
-                $cChap = strtolower(trim($c['chapter'] ?? ''));
-                if ($cChap === $origChap) {
-                    $foundIndex = $index;
-                    break;
-                }
-            }
-        }
-
-        if ($foundIndex === -1) {
+        if (!$existing) {
             http_response_code(404);
             echo json_encode([
-                'success' => false, 
-                'message' => "Chapter '{$origChap}' to update was not found in registry."
+                'success' => false,
+                'message' => "Chapter '{$origChap}' to update was not found in database."
             ]);
             exit();
         }
 
-        $existing = $chapters[$foundIndex];
+        $newLang = strtolower(trim($updated['language'] ?? $updated['lang'] ?? $existing['language']));
+        $newSub = strtolower(trim($updated['subject'] ?? $existing['subject']));
+        $newBatch = trim($updated['batch'] ?? $existing['batch']);
+        $newChap = trim($updated['chapter'] ?? $existing['chapter']);
+        $newTitle = trim($updated['title'] ?? $existing['title']);
+        $newDocx = trim(isset($updated['docx_url']) ? $updated['docx_url'] : (isset($updated['url']) ? $updated['url'] : (isset($updated['doc_url']) ? $updated['doc_url'] : $existing['docx_url'])));
+        $newVideo = trim(isset($updated['video_url']) ? $updated['video_url'] : (isset($updated['youtube_url']) ? $updated['youtube_url'] : $existing['video_url']));
+        $newExt = trim(isset($updated['external_url']) ? $updated['external_url'] : (isset($updated['pdf_url']) ? $updated['pdf_url'] : (isset($updated['link_url']) ? $updated['link_url'] : $existing['external_url'])));
+        $newStatus = normalizeChapterStatus($updated['status'] ?? $existing['status']);
 
-        $external_url = trim(isset($updated['external_url']) ? $updated['external_url'] : (isset($updated['pdf_url']) ? $updated['pdf_url'] : (isset($updated['link_url']) ? $updated['link_url'] : ($existing['external_url'] ?? $existing['pdf_url'] ?? $existing['link_url'] ?? ''))));
-        $external_links = isset($updated['external_links']) && is_array($updated['external_links']) ? $updated['external_links'] : ($existing['external_links'] ?? []);
-        if (empty($external_links) && !empty($external_url)) {
-            $defTitle = preg_match('/\.pdf(\?|$)/i', $external_url) ? 'PDF' : 'Study Resource';
-            $external_links = [['title' => $defTitle, 'url' => $external_url]];
-        }
+        $updStmt = $db->prepare('
+            UPDATE chapters 
+            SET language = ?, subject = ?, batch = ?, chapter = ?, title = ?, docx_url = ?, video_url = ?, external_url = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        ');
+        $updStmt->execute([
+            $newLang, $newSub, $newBatch, $newChap, $newTitle, $newDocx, $newVideo, $newExt, $newStatus, $existing['id']
+        ]);
 
-        $chapters[$foundIndex] = [
-            'language' => strtolower(trim($updated['language'] ?? $updated['lang'] ?? $existing['language'] ?? $existing['lang'] ?? '')),
-            'subject' => strtolower(trim($updated['subject'] ?? $existing['subject'] ?? '')),
-            'batch' => trim($updated['batch'] ?? $existing['batch'] ?? ''),
-            'chapter' => trim($updated['chapter'] ?? $existing['chapter'] ?? ''),
-            'title' => trim($updated['title'] ?? $existing['title'] ?? ''),
-            'docx_url' => trim(isset($updated['docx_url']) ? $updated['docx_url'] : (isset($updated['url']) ? $updated['url'] : (isset($updated['doc_url']) ? $updated['doc_url'] : ($existing['docx_url'] ?? $existing['url'] ?? $existing['doc_url'] ?? '')))),
-            'video_url' => trim(isset($updated['video_url']) ? $updated['video_url'] : (isset($updated['youtube_url']) ? $updated['youtube_url'] : ($existing['video_url'] ?? $existing['youtube_url'] ?? ''))),
-            'external_url' => $external_url,
-            'external_links' => $external_links,
-            'status' => normalizeChapterStatus($updated['status'] ?? $existing['status'] ?? 'ON')
-        ];
+        syncSecondaryBackups($db);
 
-        writeChaptersToJSON(DATA_FILE_PATH, $chapters);
+        $savedChapter = formatChapterOutput([
+            'id' => $existing['id'],
+            'language' => $newLang,
+            'subject' => $newSub,
+            'batch' => $newBatch,
+            'chapter' => $newChap,
+            'title' => $newTitle,
+            'docx_url' => $newDocx,
+            'video_url' => $newVideo,
+            'external_url' => $newExt,
+            'status' => $newStatus
+        ]);
 
         echo json_encode([
-            'success' => true, 
-            'message' => 'Chapter updated successfully.', 
-            'data' => $chapters[$foundIndex]
+            'success' => true,
+            'message' => 'Chapter updated successfully.',
+            'data' => $savedChapter
         ]);
         exit();
     }
@@ -452,25 +456,29 @@ try {
         $targetChap = strtolower(trim($data['chapter']));
         $newStatus = normalizeChapterStatus($data['status'] ?? 'ON');
 
-        $found = false;
-        foreach ($chapters as &$c) {
-            if (strtolower($c['language']) === $targetLang &&
-                strtolower($c['subject']) === $targetSub &&
-                strtolower($c['batch']) === $targetBatch &&
-                strtolower($c['chapter']) === $targetChap) {
-                $c['status'] = $newStatus;
-                $found = true;
-                break;
-            }
-        }
+        $patchStmt = $db->prepare('
+            UPDATE chapters 
+            SET status = :status, updated_at = CURRENT_TIMESTAMP
+            WHERE LOWER(language) = :lang 
+              AND LOWER(subject) = :sub 
+              AND LOWER(batch) = :batch 
+              AND LOWER(chapter) = :chap
+        ');
+        $patchStmt->execute([
+            ':status' => $newStatus,
+            ':lang' => $targetLang,
+            ':sub' => $targetSub,
+            ':batch' => $targetBatch,
+            ':chap' => $targetChap
+        ]);
 
-        if (!$found) {
+        if ($patchStmt->rowCount() === 0) {
             http_response_code(404);
             echo json_encode(['success' => false, 'message' => 'Chapter not found.']);
             exit();
         }
 
-        writeChaptersToJSON(DATA_FILE_PATH, $chapters);
+        syncSecondaryBackups($db);
         echo json_encode(['success' => true, 'message' => "Chapter status updated to {$newStatus}."]);
         exit();
     }
@@ -490,28 +498,27 @@ try {
             exit();
         }
 
-        $initialCount = count($chapters);
-        $chapters = array_values(array_filter($chapters, function($c) use ($lang, $subject, $batch, $chapter) {
-            $cLang = strtolower(trim($c['language'] ?? $c['lang'] ?? ''));
-            $cSub = strtolower(trim($c['subject'] ?? ''));
-            $cBatch = strtolower(trim($c['batch'] ?? ''));
-            $cChap = strtolower(trim($c['chapter'] ?? ''));
+        $delStmt = $db->prepare('
+            DELETE FROM chapters 
+            WHERE LOWER(chapter) = :chapter
+              AND (:lang = "" OR LOWER(language) = :lang)
+              AND (:sub = "" OR LOWER(subject) = :sub)
+              AND (:batch = "" OR LOWER(batch) = :batch)
+        ');
+        $delStmt->execute([
+            ':chapter' => $chapter,
+            ':lang' => $lang,
+            ':sub' => $subject,
+            ':batch' => $batch
+        ]);
 
-            $matchLang = !$lang || $cLang === $lang;
-            $matchSub = !$subject || $cSub === $subject;
-            $matchBatch = !$batch || $cBatch === $batch;
-            $matchChap = $cChap === $chapter;
-
-            return !($matchLang && $matchSub && $matchBatch && $matchChap);
-        }));
-
-        if (count($chapters) === $initialCount) {
+        if ($delStmt->rowCount() === 0) {
             http_response_code(404);
             echo json_encode(['success' => false, 'message' => 'Chapter not found to delete.']);
             exit();
         }
 
-        writeChaptersToJSON(DATA_FILE_PATH, $chapters);
+        syncSecondaryBackups($db);
         echo json_encode(['success' => true, 'message' => 'Chapter deleted successfully.']);
         exit();
     }

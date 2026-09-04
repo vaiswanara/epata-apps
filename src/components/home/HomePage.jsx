@@ -1,7 +1,8 @@
 import React from 'react';
 import {
   BookOpen, FileDown, WifiOff,
-  ArrowRight, ShieldLock, Bookmark, Smartphone, Heart, Video
+  ArrowRight, ShieldLock, Bookmark, Smartphone, Heart, Video,
+  Sparkles, ExternalLink
 } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 
@@ -24,11 +25,12 @@ export function HomePage({
         <div className="home-hero-card">
           <div className="home-hero-logo-wrapper">
             <img
-              src="/icons/icon-512.png"
+              src="icons/icon-512.png"
               alt="e-PATA Logo"
               className="home-hero-logo"
               onError={(e) => {
-                e.target.src = '/logo.png';
+                e.target.onerror = null;
+                e.target.src = 'logo.png';
               }}
             />
           </div>
@@ -125,6 +127,42 @@ export function HomePage({
                 Attend interactive weekend live classes in Psychology and Vedic Astrology with real-time countdown, live Q&A, and direct Meet access.
               </p>
             </div>
+
+            {/* Feature 1: e-Jyotisha Astrology Companion App */}
+            <a
+              href="https://vaiswanara.com/jyotisha"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="feature-card jyotisha-feature-card"
+              title="Open e-Jyotisha Astrology Web App (vaiswanara.com/jyotisha)"
+            >
+              <div className="feature-card-header-row">
+                <div className="feature-icon-box jyotisha">
+                  <Sparkles size={22} />
+                </div>
+                <span className="jyotisha-pill-badge">
+                  Web App <ExternalLink size={11} />
+                </span>
+              </div>
+              <h3 className="feature-card-title">e-Jyotisha Astrology App</h3>
+              <p className="feature-card-desc">
+                Interactive Vedic Astrology portal by Vaiswanara for students. Explore real-time calculations and astrological tools:
+              </p>
+              <div className="jyotisha-features-tags">
+                <span className="jyotisha-tag">🪐 Horoscopes</span>
+                <span className="jyotisha-tag">💑 Matching</span>
+                <span className="jyotisha-tag">📅 Panchanga</span>
+                <span className="jyotisha-tag">⏱️ Astro Clock</span>
+                <span className="jyotisha-tag">🌿 Gotra</span>
+                <span className="jyotisha-tag">🌑 Eclipse</span>
+              </div>
+              <div className="jyotisha-card-footer">
+                <span className="jyotisha-link-text">vaiswanara.com/jyotisha</span>
+                <span className="jyotisha-open-btn">
+                  Launch <ArrowRight size={13} />
+                </span>
+              </div>
+            </a>
 
             {/* Feature 1: 3D Reader */}
             <div className="feature-card" onClick={onExploreLibrary}>

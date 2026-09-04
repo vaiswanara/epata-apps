@@ -1,9 +1,10 @@
-import React, { useState, useRef } from 'react';
-import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, Upload, Download, ExternalLink, Video } from 'lucide-react';
+import React, { useState, useRef, useMemo } from 'react';
+import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, Upload, Download, ExternalLink, Video, X } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { extractYouTubeId } from '../live/LiveClassesPage';
 import { api } from '../../services/api';
+import { isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
 
 export function to24HourFormat(timeStr) {
   if (!timeStr) return '07:30';
@@ -47,12 +48,14 @@ export function LiveClassManager({
   languages = [],
   subjects = [],
   batches = [],
+  masterData,
   onRefresh,
   showFeedback
 }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [customBatchMode, setCustomBatchMode] = useState(false);
 
   const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [csvFile, setCsvFile] = useState(null);
@@ -65,8 +68,8 @@ export function LiveClassManager({
   const [form, setForm] = useState({
     id: '',
     title: '',
-    subject: 'astrology',
     language: 'kannada',
+    subject: 'astrology',
     batch: '2025',
     day_of_week: 'Sunday',
     date: '',
@@ -77,6 +80,100 @@ export function LiveClassManager({
     topic: '',
     status: 'active'
   });
+
+  // Available subjects filtered for current form.language
+  const availableSubjects = useMemo(() => {
+    const curLang = (form.language || '').toLowerCase().trim();
+    if (!curLang) return subjects;
+    return subjects.filter(s => {
+      const sId = (s.id || s.name || '').toLowerCase();
+      const masterSub = masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId);
+      const subLang = masterSub?.language || s.language || '';
+      return isLanguageMatch(subLang, curLang);
+    });
+  }, [subjects, masterData, form.language]);
+
+  // Available batches filtered for current form.language AND form.subject
+  const availableBatches = useMemo(() => {
+    const curLang = (form.language || '').toLowerCase().trim();
+    const curSub = (form.subject || '').toLowerCase().trim();
+
+    return batches.filter(b => {
+      const bName = (b.name || b.id || '').toLowerCase().trim();
+      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
+      const bLang = masterBatch?.language || b.language || '';
+      const bSub = masterBatch?.subject || b.subject || '';
+
+      return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, curSub);
+    });
+  }, [batches, masterData, form.language, form.subject]);
+
+  const displayBatches = useMemo(() => {
+    const list = [...availableBatches];
+    const curBatch = (form.batch || '').trim();
+    if (curBatch && !list.some(b => (b.name || b.id || '').trim().toLowerCase() === curBatch.toLowerCase())) {
+      list.push({ id: curBatch, name: curBatch });
+    }
+    return list;
+  }, [availableBatches, form.batch]);
+
+  const handleLanguageChange = (e) => {
+    const newLang = e.target.value;
+    const curLang = newLang.toLowerCase().trim();
+
+    const matchingSubs = subjects.filter(s => {
+      const sId = (s.id || s.name || '').toLowerCase();
+      const masterSub = masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId);
+      const subLang = masterSub?.language || s.language || '';
+      return isLanguageMatch(subLang, curLang);
+    });
+    const nextSub = matchingSubs.some(s => (s.id || s.name || '').toLowerCase() === (form.subject || '').toLowerCase())
+      ? form.subject
+      : (matchingSubs[0]?.id || matchingSubs[0]?.name || '');
+
+    const matchingBatches = batches.filter(b => {
+      const bName = (b.name || b.id || '').toLowerCase().trim();
+      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
+      const bLang = masterBatch?.language || b.language || '';
+      const bSub = masterBatch?.subject || b.subject || '';
+      return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, nextSub);
+    });
+    const nextBatch = matchingBatches.some(b => (b.name || b.id || '').toLowerCase() === (form.batch || '').toLowerCase())
+      ? form.batch
+      : (matchingBatches[0]?.name || matchingBatches[0]?.id || '');
+
+    setForm(prev => ({
+      ...prev,
+      language: newLang,
+      subject: nextSub,
+      batch: nextBatch
+    }));
+    setCustomBatchMode(!nextBatch);
+  };
+
+  const handleSubjectChange = (e) => {
+    const newSub = e.target.value;
+    const curLang = (form.language || '').toLowerCase().trim();
+    const curSub = newSub.toLowerCase().trim();
+
+    const matchingBatches = batches.filter(b => {
+      const bName = (b.name || b.id || '').toLowerCase().trim();
+      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
+      const bLang = masterBatch?.language || b.language || '';
+      const bSub = masterBatch?.subject || b.subject || '';
+      return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, curSub);
+    });
+    const nextBatch = matchingBatches.some(b => (b.name || b.id || '').toLowerCase() === (form.batch || '').toLowerCase())
+      ? form.batch
+      : (matchingBatches[0]?.name || matchingBatches[0]?.id || '');
+
+    setForm(prev => ({
+      ...prev,
+      subject: newSub,
+      batch: nextBatch
+    }));
+    setCustomBatchMode(!nextBatch);
+  };
 
   const handleMove = async (index, direction) => {
     const newItems = [...liveClasses];
@@ -98,12 +195,32 @@ export function LiveClassManager({
 
   const openAdd = () => {
     setEditingItem(null);
+    const defLang = languages[0]?.id || 'kannada';
+    const matchingSubs = subjects.filter(s => {
+      const sId = (s.id || s.name || '').toLowerCase();
+      const masterSub = masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId);
+      const subLang = (masterSub?.language || s.language || '').toLowerCase().trim();
+      return !subLang || subLang === 'all' || subLang === defLang.toLowerCase();
+    });
+    const defSub = matchingSubs[0]?.id || matchingSubs[0]?.name || 'astrology';
+
+    const matchingBatches = batches.filter(b => {
+      const bName = (b.name || b.id || '').toLowerCase().trim();
+      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
+      const bLang = (masterBatch?.language || b.language || '').toLowerCase().trim();
+      const bSub = (masterBatch?.subject || b.subject || '').toLowerCase().trim();
+      const matchLang = !bLang || bLang === 'all' || bLang === defLang.toLowerCase();
+      const matchSub = !bSub || bSub === 'all' || bSub === defSub.toLowerCase();
+      return matchLang && matchSub;
+    });
+    const defBatch = matchingBatches[0]?.name || matchingBatches[0]?.id || '';
+
     setForm({
       id: 'live-' + Date.now().toString().slice(-6),
       title: '',
-      subject: subjects[0]?.id || 'astrology',
-      language: languages[0]?.id || 'kannada',
-      batch: batches[0]?.name || '2025',
+      language: defLang,
+      subject: defSub,
+      batch: defBatch,
       day_of_week: 'Saturday',
       date: '',
       time: '07:30',
@@ -113,6 +230,7 @@ export function LiveClassManager({
       topic: '',
       status: 'active'
     });
+    setCustomBatchMode(!defBatch);
     setModalOpen(true);
   };
 
@@ -121,8 +239,8 @@ export function LiveClassManager({
     setForm({
       id: item.id,
       title: item.title,
-      subject: item.subject || 'astrology',
       language: item.language || 'kannada',
+      subject: item.subject || 'astrology',
       batch: item.batch || '2025',
       day_of_week: item.day_of_week || 'Saturday',
       date: item.date || '',
@@ -133,6 +251,7 @@ export function LiveClassManager({
       topic: item.topic || '',
       status: item.status || 'active'
     });
+    setCustomBatchMode(false);
     setModalOpen(true);
   };
 
@@ -436,11 +555,22 @@ export function LiveClassManager({
       {/* ADD / EDIT LIVE CLASS MODAL */}
       {modalOpen && (
         <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, maxHeight: '90vh', overflowY: 'auto' }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem' }}>
-              {editingItem ? 'Edit Live Class Session' : 'Schedule New Live Class'}
-            </h3>
-            <form onSubmit={handleSubmit}>
+          <div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">
+                {editingItem ? 'Edit Live Class Session' : 'Schedule New Live Class'}
+              </h2>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="modal-form">
               <div className="form-group">
                 <label className="form-label">Class Title *</label>
                 <input
@@ -453,36 +583,85 @@ export function LiveClassManager({
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Subject *</label>
-                  <select
-                    className="form-select"
-                    value={form.subject}
-                    onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                  >
-                    {subjects.map(s => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </select>
-                </div>
-
+              {/* Taxonomy Row 1: Language -> Subject -> Batch (Cascading) */}
+              <div className="form-row-3">
                 <div className="form-group">
                   <label className="form-label">Language *</label>
                   <select
                     className="form-select"
                     value={form.language}
-                    onChange={(e) => setForm({ ...form, language: e.target.value })}
+                    onChange={handleLanguageChange}
+                    required
                   >
                     {languages.map(l => (
-                      <option key={l.id} value={l.id}>{l.name}</option>
+                      <option key={l.id} value={l.id}>{l.name || l.id}</option>
                     ))}
                   </select>
                 </div>
+
+                <div className="form-group">
+                  <label className="form-label">Subject *</label>
+                  <select
+                    className="form-select"
+                    value={form.subject}
+                    onChange={handleSubjectChange}
+                    required
+                  >
+                    {availableSubjects.map(s => (
+                      <option key={s.id || s.name} value={s.id || s.name}>{s.name || s.id}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                    <label className="form-label" style={{ margin: 0 }}>Batch *</label>
+                    {displayBatches.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomBatchMode(!customBatchMode)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: 'var(--accent-color)',
+                          fontSize: '0.74rem',
+                          cursor: 'pointer',
+                          fontWeight: 600,
+                          padding: 0
+                        }}
+                      >
+                        {customBatchMode ? 'Select from list' : '+ New Batch'}
+                      </button>
+                    )}
+                  </div>
+
+                  {displayBatches.length > 0 && !customBatchMode ? (
+                    <select
+                      className="form-select"
+                      value={form.batch}
+                      onChange={(e) => setForm({ ...form, batch: e.target.value })}
+                      required
+                    >
+                      {displayBatches.map(b => (
+                        <option key={b.id || b.name} value={b.name || b.id}>{b.name || b.id}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="e.g. 2026 or Batch 1"
+                      value={form.batch}
+                      onChange={(e) => setForm({ ...form, batch: e.target.value })}
+                      required
+                    />
+                  )}
+                </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
+              {/* Row 2: Timing Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Day of Week *</label>
                   <select
                     className="form-select"
@@ -499,8 +678,8 @@ export function LiveClassManager({
                   </select>
                 </div>
 
-                <div className="form-group">
-                  <label className="form-label">Date (YYYY-MM-DD)</label>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Date (Optional)</label>
                   <input
                     type="date"
                     className="form-input"
@@ -509,7 +688,7 @@ export function LiveClassManager({
                   />
                 </div>
 
-                <div className="form-group">
+                <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Class Time (IST) *</label>
                   <input
                     type="time"
@@ -519,23 +698,8 @@ export function LiveClassManager({
                     required
                   />
                 </div>
-              </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div className="form-group">
-                  <label className="form-label">Batch</label>
-                  <select
-                    className="form-select"
-                    value={form.batch}
-                    onChange={(e) => setForm({ ...form, batch: e.target.value })}
-                  >
-                    {batches.map(b => (
-                      <option key={b.id} value={b.name || b.id}>{b.name || b.id}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="form-group">
+                <div className="form-group" style={{ margin: 0 }}>
                   <label className="form-label">Duration (Minutes)</label>
                   <input
                     type="number"
@@ -548,6 +712,7 @@ export function LiveClassManager({
                 </div>
               </div>
 
+              {/* Row 3: Session Link */}
               <div className="form-group">
                 <label className="form-label">Live Session URL (Google Meet or YouTube Live) *</label>
                 <input
@@ -563,7 +728,8 @@ export function LiveClassManager({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              {/* Row 4: Instructor & Status */}
+              <div className="form-row-equal-2">
                 <div className="form-group">
                   <label className="form-label">Instructor / Speaker</label>
                   <input
@@ -590,6 +756,7 @@ export function LiveClassManager({
                 </div>
               </div>
 
+              {/* Row 5: Topic / Agenda */}
               <div className="form-group">
                 <label className="form-label">Topic / Agenda</label>
                 <textarea
@@ -601,7 +768,7 @@ export function LiveClassManager({
                 />
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
+              <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>
                   Cancel
                 </button>

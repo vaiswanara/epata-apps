@@ -1,6 +1,25 @@
 # e-PATA Security & Routing Configuration
 Options -Indexes
 
+# 1. HARD SECURITY BLOCK: Strictly deny direct HTTP access to database & raw data files
+<FilesMatch "\.(db|sqlite|sqlite3|json|csv|log|bak|backup)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order deny,allow
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 2. Block direct web browsing into internal data directory
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^api/data/.*$ - [F,L]
+    RewriteRule ^data/.*$ - [F,L]
+</IfModule>
+
+# 3. Routing & Authorization Pass-Through
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /epata/
@@ -9,7 +28,7 @@ Options -Indexes
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-    # Do not rewrite if physical file or directory exists
+    # Do not rewrite if physical file exists (excluding blocked files above)
     RewriteCond %{REQUEST_FILENAME} -f [OR]
     RewriteCond %{REQUEST_FILENAME} -d
     RewriteRule ^ - [L]
@@ -18,7 +37,7 @@ Options -Indexes
     RewriteRule ^ index.html [L]
 </IfModule>
 
-# Security Headers
+# 4. HTTP Security Headers
 <IfModule mod_headers.c>
     Header set X-Content-Type-Options "nosniff"
     Header set X-Frame-Options "SAMEORIGIN"

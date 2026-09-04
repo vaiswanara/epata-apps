@@ -93,3 +93,52 @@ export function getChapterExternalLinks(chapter) {
 
   return [];
 }
+
+/**
+ * Checks whether an entity's language setting matches the target language.
+ * Handles single language ('kannada'), comma-separated ('kannada,telugu'), array (['kannada', 'telugu']), or 'all'.
+ */
+export function isLanguageMatch(entityLang, targetLang) {
+  if (!entityLang || entityLang === 'all' || !targetLang || targetLang === 'all') return true;
+  const list = Array.isArray(entityLang)
+    ? entityLang.map(l => String(l).toLowerCase().trim())
+    : String(entityLang).toLowerCase().split(',').map(l => l.trim());
+  return list.includes('all') || list.includes(String(targetLang).toLowerCase().trim());
+}
+
+/**
+ * Checks whether an entity's subject setting matches the target subject.
+ * Handles single subject ('astrology'), comma-separated ('astrology,psychology'), array, or 'all'.
+ */
+export function isSubjectMatch(entitySub, targetSub) {
+  if (!entitySub || entitySub === 'all' || !targetSub || targetSub === 'all') return true;
+  const list = Array.isArray(entitySub)
+    ? entitySub.map(s => String(s).toLowerCase().trim())
+    : String(entitySub).toLowerCase().split(',').map(s => s.trim());
+  return list.includes('all') || list.includes(String(targetSub).toLowerCase().trim());
+}
+
+/**
+ * Converts a language or subject value (string, array, or 'all') to a clean array of IDs.
+ */
+export function parseLanguageList(val) {
+  if (!val || val === 'all') return ['all'];
+  if (Array.isArray(val)) {
+    const arr = val.map(l => String(l).trim()).filter(Boolean);
+    return arr.length === 0 || arr.includes('all') ? ['all'] : arr;
+  }
+  const parts = String(val).split(',').map(l => l.trim()).filter(Boolean);
+  return parts.length === 0 || parts.includes('all') ? ['all'] : parts;
+}
+
+/**
+ * Formats a language value for UI display (e.g., 'kannada,telugu' -> 'Kannada, Telugu')
+ */
+export function formatLanguagesDisplay(langVal, languagesList = []) {
+  const parsed = parseLanguageList(langVal);
+  if (parsed.includes('all') || parsed.length === 0) return 'All';
+  return parsed.map(id => {
+    const found = languagesList.find(l => (l.id || '').toLowerCase() === id.toLowerCase());
+    return found?.name || (id.charAt(0).toUpperCase() + id.slice(1));
+  }).join(', ');
+}

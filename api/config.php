@@ -20,11 +20,63 @@ header("Cache-Control: no-cache, no-store, must-revalidate, max-age=0");
 header("Pragma: no-cache");
 header("Expires: 0");
 
+// Standard Web Security Headers
+header("X-Content-Type-Options: nosniff");
+header("X-Frame-Options: SAMEORIGIN");
+header("X-XSS-Protection: 1; mode=block");
+header("Referrer-Policy: strict-origin-when-cross-origin");
+
 // Handle preflight OPTIONS request
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit();
 }
+
+/**
+ * High-speed rate limiter to prevent bot spam, crawler storms, and server crashes.
+ * Allows up to 120 requests per minute per IP address.
+ */
+function checkRateLimit() {
+    // Skip rate limiting for static local loopback if running tests
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+    $cleanIp = preg_replace('/[^a-zA-Z0-9_\-]/', '_', $ip);
+    $tmpDir = sys_get_temp_dir() . '/epata_rate_limit';
+    if (!is_dir($tmpDir)) {
+        @mkdir($tmpDir, 0777, true);
+    }
+
+    $limitFile = $tmpDir . '/' . $cleanIp . '.json';
+    $now = time();
+    $window = 60; // 60 seconds
+    $maxRequests = 150; // generous for human browsing, blocks brute-force spam bots
+
+    $history = [];
+    if (file_exists($limitFile)) {
+        $content = @file_get_contents($limitFile);
+        $data = @json_decode($content, true);
+        if (is_array($data)) {
+            $history = array_filter($data, function($ts) use ($now, $window) {
+                return ($now - $ts) < $window;
+            });
+        }
+    }
+
+    if (count($history) >= $maxRequests) {
+        http_response_code(429);
+        header('Retry-After: 30');
+        echo json_encode([
+            'success' => false,
+            'message' => 'Too Many Requests: Rate limit exceeded to prevent server overload. Please wait 30 seconds.'
+        ]);
+        exit();
+    }
+
+    $history[] = $now;
+    @file_put_contents($limitFile, json_encode($history), LOCK_EX);
+}
+
+// Execute rate limit check for incoming requests
+checkRateLimit();
 
 // Security Configuration
 // Expected password: "Srik@94290"
@@ -183,117 +235,79 @@ function syncMasterDataWithChapters(&$masterData, $chapters) {
     if (!isset($masterData['subjects']) || !is_array($masterData['subjects'])) $masterData['subjects'] = [];
     if (!isset($masterData['batches']) || !is_array($masterData['batches'])) $masterData['batches'] = [];
 
-    $existingLangIds = [];
-    foreach ($masterData['languages'] as $l) {
-        $id = strtolower(trim($l['id'] ?? $l['name'] ?? ''));
-        if ($id !== '') $existingLangIds[$id] = true;
-    }
-
-    $existingSubIds = [];
-    foreach ($masterData['subjects'] as &$s) {
-        $id = strtolower(trim($s['id'] ?? $s['name'] ?? ''));
-        if ($id !== '') {
-            $existingSubIds[$id] = true;
-            if (empty($s['language'])) {
-                $s['language'] = 'all';
-            }
-        }
-    }
-    unset($s);
-
-    $existingBatchIds = [];
-    foreach ($masterData['batches'] as $b) {
-        $id = strtolower(trim($b['id'] ?? $b['name'] ?? ''));
-        if ($id !== '') $existingBatchIds[$id] = true;
-    }
-
     $modified = false;
 
     if (is_array($chapters)) {
-        $subjectLanguages = [];
         foreach ($chapters as $chap) {
-            $sub = strtolower(trim($chap['subject'] ?? ''));
             $lang = strtolower(trim($chap['language'] ?? $chap['lang'] ?? ''));
-            if ($sub !== '' && $lang !== '') {
-                $subjectLanguages[$sub][$lang] = true;
-            }
-
-            // 1. Language
-            if ($lang !== '' && !isset($existingLangIds[$lang])) {
-                $masterData['languages'][] = [
-                    'id' => $lang,
-                    'name' => ucfirst($lang),
-                    'status' => 'active'
-                ];
-                $existingLangIds[$lang] = true;
-                $modified = true;
-            }
-
-            // 2. Subject
-            if ($sub !== '' && !isset($existingSubIds[$sub])) {
-                $masterData['subjects'][] = [
-                    'id' => $sub,
-                    'name' => ucfirst($sub),
-                    'language' => 'all',
-                    'status' => 'active'
-                ];
-                $existingSubIds[$sub] = true;
-                $modified = true;
-            }
-
-            // 3. Batch
+            $sub = strtolower(trim($chap['subject'] ?? ''));
             $rawBatch = trim($chap['batch'] ?? '');
             $batchId = strtolower($rawBatch);
-            if ($batchId !== '' && !isset($existingBatchIds[$batchId])) {
-                $masterData['batches'][] = [
-                    'id' => $batchId,
-                    'name' => $rawBatch,
-                    'language' => $lang ?: 'all',
-                    'subject' => $sub ?: 'all',
-                    'status' => 'active'
-                ];
-                $existingBatchIds[$batchId] = true;
-                $modified = true;
-            }
-        }
 
-        // Check if existing subjects are used across multiple languages
-        foreach ($masterData['subjects'] as &$s) {
-            $subId = strtolower(trim($s['id'] ?? ''));
-            if (isset($subjectLanguages[$subId]) && count($subjectLanguages[$subId]) > 1) {
-                if (($s['language'] ?? '') !== 'all') {
-                    $s['language'] = 'all';
+            // 1. Language
+            if ($lang !== '') {
+                $foundLang = false;
+                foreach ($masterData['languages'] as $l) {
+                    if (strtolower($l['id'] ?? '') === $lang) {
+                        $foundLang = true;
+                        break;
+                    }
+                }
+                if (!$foundLang) {
+                    $masterData['languages'][] = [
+                        'id' => $lang,
+                        'name' => ucfirst($lang),
+                        'status' => 'active'
+                    ];
+                    $modified = true;
+                }
+            }
+
+            // 2. Subject (scoped to Language)
+            if ($sub !== '' && $lang !== '') {
+                $foundSub = false;
+                foreach ($masterData['subjects'] as $s) {
+                    if (strtolower($s['id'] ?? '') === $sub && strtolower($s['language'] ?? '') === $lang) {
+                        $foundSub = true;
+                        break;
+                    }
+                }
+                if (!$foundSub) {
+                    $masterData['subjects'][] = [
+                        'id' => $sub,
+                        'name' => ucfirst($sub),
+                        'language' => $lang,
+                        'status' => 'active'
+                    ];
+                    $modified = true;
+                }
+            }
+
+            // 3. Batch (scoped to Language & Subject)
+            if ($batchId !== '' && $sub !== '' && $lang !== '') {
+                $foundBatch = false;
+                foreach ($masterData['batches'] as $b) {
+                    if (
+                        strtolower($b['id'] ?? '') === $batchId &&
+                        strtolower($b['language'] ?? '') === $lang &&
+                        strtolower($b['subject'] ?? '') === $sub
+                    ) {
+                        $foundBatch = true;
+                        break;
+                    }
+                }
+                if (!$foundBatch) {
+                    $masterData['batches'][] = [
+                        'id' => $batchId,
+                        'name' => $rawBatch,
+                        'language' => $lang,
+                        'subject' => $sub,
+                        'status' => 'active'
+                    ];
                     $modified = true;
                 }
             }
         }
-        unset($s);
-
-        // Auto-assign language/subject context to batches if unassigned
-        $batchContexts = [];
-        foreach ($chapters as $chap) {
-            $b = strtolower(trim($chap['batch'] ?? ''));
-            $l = strtolower(trim($chap['language'] ?? ''));
-            $s = strtolower(trim($chap['subject'] ?? ''));
-            if ($b !== '') {
-                if ($l !== '') $batchContexts[$b]['languages'][$l] = true;
-                if ($s !== '') $batchContexts[$b]['subjects'][$s] = true;
-            }
-        }
-        foreach ($masterData['batches'] as &$bItem) {
-            $bId = strtolower(trim($bItem['id'] ?? ''));
-            if (!isset($bItem['language']) || $bItem['language'] === '') {
-                $langs = array_keys($batchContexts[$bId]['languages'] ?? []);
-                $bItem['language'] = (count($langs) === 1) ? $langs[0] : 'all';
-                $modified = true;
-            }
-            if (!isset($bItem['subject']) || $bItem['subject'] === '') {
-                $subs = array_keys($batchContexts[$bId]['subjects'] ?? []);
-                $bItem['subject'] = (count($subs) === 1) ? $subs[0] : 'all';
-                $modified = true;
-            }
-        }
-        unset($bItem);
     }
 
     return $modified;

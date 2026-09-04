@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, AlertCircle, Plus, Trash2, Link2, ExternalLink } from 'lucide-react';
-import { getChapterExternalLinks } from '../../utils/resourceUtils';
+import { getChapterExternalLinks, isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
 
-export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, masterData }) {
+export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, masterData, chapters = [] }) {
   const languages = useMemo(() => {
     return (masterData?.languages || []).filter(l => (l.status || 'active') === 'active');
   }, [masterData]);
@@ -11,9 +11,24 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
     return (masterData?.subjects || []).filter(s => (s.status || 'active') === 'active');
   }, [masterData]);
 
-  const batches = useMemo(() => {
-    return (masterData?.batches || []).filter(b => (b.status || 'active') === 'active');
-  }, [masterData]);
+  const allBatches = useMemo(() => {
+    const list = [...(masterData?.batches || []).filter(b => (b.status || 'active') === 'active')];
+    const existing = new Set(list.map(b => (b.name || b.id || '').trim().toLowerCase()));
+    (chapters || []).forEach(c => {
+      const bName = (c.batch || '').trim();
+      if (bName && !existing.has(bName.toLowerCase())) {
+        existing.add(bName.toLowerCase());
+        list.push({
+          id: bName,
+          name: bName,
+          language: c.language || c.lang || 'all',
+          subject: c.subject || 'all',
+          status: 'active'
+        });
+      }
+    });
+    return list;
+  }, [masterData, chapters]);
 
   const [formData, setFormData] = useState({
     language: '',
@@ -26,9 +41,36 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
     status: 'ON'
   });
 
+  const [customBatchMode, setCustomBatchMode] = useState(false);
   const [externalLinks, setExternalLinks] = useState([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Available subjects filtered for the selected language
+  const availableSubjects = useMemo(() => {
+    const curLang = (formData.language || '').toLowerCase().trim();
+    if (!curLang) return allSubjects;
+    return allSubjects.filter(s => isLanguageMatch(s.language, curLang));
+  }, [allSubjects, formData.language]);
+
+  // Available batches filtered for the selected language AND selected subject
+  const availableBatches = useMemo(() => {
+    const curLang = (formData.language || '').toLowerCase().trim();
+    const curSub = (formData.subject || '').toLowerCase().trim();
+
+    return allBatches.filter(b => {
+      return isLanguageMatch(b.language, curLang) && isSubjectMatch(b.subject, curSub);
+    });
+  }, [allBatches, formData.language, formData.subject]);
+
+  const displayBatches = useMemo(() => {
+    const list = [...availableBatches];
+    const curBatch = (formData.batch || '').trim();
+    if (curBatch && !list.some(b => (b.name || b.id || '').trim().toLowerCase() === curBatch.toLowerCase())) {
+      list.push({ id: curBatch, name: curBatch });
+    }
+    return list;
+  }, [availableBatches, formData.batch]);
 
   useEffect(() => {
     if (chapterToEdit) {
@@ -45,10 +87,16 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
 
       const parsedLinks = getChapterExternalLinks(chapterToEdit);
       setExternalLinks(parsedLinks.length > 0 ? parsedLinks : [{ title: '', url: '' }]);
+      setCustomBatchMode(false);
     } else {
       const defaultLang = languages[0]?.id || 'kannada';
-      const defaultSub = allSubjects.find(s => !s.language || s.language === 'all' || s.language === defaultLang)?.id || allSubjects[0]?.id || 'astrology';
-      const defaultBatch = batches[0]?.id || '2025';
+      const matchingSubs = allSubjects.filter(s => isLanguageMatch(s.language, defaultLang));
+      const defaultSub = matchingSubs[0]?.id || 'astrology';
+
+      const matchingBatches = allBatches.filter(b => {
+        return isLanguageMatch(b.language, defaultLang) && isSubjectMatch(b.subject, defaultSub);
+      });
+      const defaultBatch = matchingBatches[0]?.name || matchingBatches[0]?.id || '';
 
       setFormData({
         language: defaultLang,
@@ -61,25 +109,56 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
         status: 'ON'
       });
       setExternalLinks([{ title: '', url: '' }]);
+      setCustomBatchMode(!defaultBatch);
     }
     setError('');
-  }, [chapterToEdit, isOpen, languages, allSubjects, batches]);
+  }, [chapterToEdit, isOpen, languages, allSubjects, allBatches]);
 
-  // Subjects filtered for the currently selected language
-  const availableSubjects = useMemo(() => {
-    if (!formData.language) return allSubjects;
-    return allSubjects.filter(s => !s.language || s.language === 'all' || s.language === formData.language);
-  }, [allSubjects, formData.language]);
-
-  // Auto-select valid subject if language changes
+  // Handle language change: updates subject and batch to matching records
   const handleLanguageChange = (e) => {
     const newLang = e.target.value;
-    const firstMatchingSubject = allSubjects.find(s => !s.language || s.language === 'all' || s.language === newLang)?.id || allSubjects[0]?.id || '';
+    const curLang = newLang.toLowerCase().trim();
+
+    const matchingSubs = allSubjects.filter(s => isLanguageMatch(s.language, curLang));
+    const nextSub = matchingSubs.some(s => s.id.toLowerCase() === (formData.subject || '').toLowerCase())
+      ? formData.subject
+      : (matchingSubs[0]?.id || '');
+
+    const matchingBatches = allBatches.filter(b => {
+      return isLanguageMatch(b.language, curLang) && isSubjectMatch(b.subject, nextSub);
+    });
+    const nextBatch = matchingBatches.some(b => (b.name || b.id || '').toLowerCase() === (formData.batch || '').toLowerCase())
+      ? formData.batch
+      : (matchingBatches[0]?.name || matchingBatches[0]?.id || '');
+
     setFormData(prev => ({
       ...prev,
       language: newLang,
-      subject: firstMatchingSubject
+      subject: nextSub,
+      batch: nextBatch
     }));
+    setCustomBatchMode(!nextBatch);
+  };
+
+  // Handle subject change: updates batch to matching records
+  const handleSubjectChange = (e) => {
+    const newSub = e.target.value;
+    const curLang = (formData.language || '').toLowerCase().trim();
+    const curSub = newSub.toLowerCase().trim();
+
+    const matchingBatches = allBatches.filter(b => {
+      return isLanguageMatch(b.language, curLang) && isSubjectMatch(b.subject, curSub);
+    });
+    const nextBatch = matchingBatches.some(b => (b.name || b.id || '').toLowerCase() === (formData.batch || '').toLowerCase())
+      ? formData.batch
+      : (matchingBatches[0]?.name || matchingBatches[0]?.id || '');
+
+    setFormData(prev => ({
+      ...prev,
+      subject: newSub,
+      batch: nextBatch
+    }));
+    setCustomBatchMode(!nextBatch);
   };
 
   const handleChange = (e) => {
@@ -147,24 +226,25 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 620 }}>
+      <div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2 className="modal-title">
             {chapterToEdit ? `Edit Chapter: ${chapterToEdit.chapter}` : 'Add New Chapter'}
           </h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close modal">
+          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Close modal">
             <X size={18} />
           </button>
         </div>
 
         {error && (
-          <div className="modal-error-banner" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: '0 1.5rem 1rem' }}>
+          <div className="modal-error-banner" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '1rem' }}>
             <AlertCircle size={16} />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="modal-form">
+          {/* Row 1: 3-column Taxonomy Grid (Language, Subject, Batch) */}
           <div className="form-row-3">
             <div className="form-group">
               <label className="form-label">Language *</label>
@@ -187,7 +267,7 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
                 name="subject"
                 className="form-select"
                 value={formData.subject}
-                onChange={handleChange}
+                onChange={handleSubjectChange}
                 required
               >
                 {availableSubjects.map(s => (
@@ -197,23 +277,56 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
             </div>
 
             <div className="form-group">
-              <label className="form-label">Batch *</label>
-              <select
-                name="batch"
-                className="form-select"
-                value={formData.batch}
-                onChange={handleChange}
-                required
-              >
-                {batches.map(b => (
-                  <option key={b.id} value={b.id}>{b.name || b.id}</option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                <label className="form-label" style={{ margin: 0 }}>Batch *</label>
+                {displayBatches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomBatchMode(!customBatchMode)}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--accent-color)',
+                      fontSize: '0.74rem',
+                      cursor: 'pointer',
+                      fontWeight: 600,
+                      padding: 0
+                    }}
+                  >
+                    {customBatchMode ? 'Select from list' : '+ New Batch'}
+                  </button>
+                )}
+              </div>
+
+              {displayBatches.length > 0 && !customBatchMode ? (
+                <select
+                  name="batch"
+                  className="form-select"
+                  value={formData.batch}
+                  onChange={handleChange}
+                  required
+                >
+                  {displayBatches.map(b => (
+                    <option key={b.id || b.name} value={b.name || b.id}>{b.name || b.id}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  name="batch"
+                  className="form-input"
+                  placeholder="e.g. 2026 or Batch 1"
+                  value={formData.batch}
+                  onChange={handleChange}
+                  required
+                />
+              )}
             </div>
           </div>
 
+          {/* Row 2: 2-column Grid (Chapter ID + Chapter Title) */}
           <div className="form-row-2">
-            <div className="form-group" style={{ flex: '0 0 140px' }}>
+            <div className="form-group">
               <label className="form-label">Chapter ID *</label>
               <input
                 type="text"
@@ -226,7 +339,7 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
               />
             </div>
 
-            <div className="form-group" style={{ flex: 1 }}>
+            <div className="form-group">
               <label className="form-label">Chapter Title</label>
               <input
                 type="text"
@@ -239,28 +352,31 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
             </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">DOCX Notes URL (Optional)</label>
-            <input
-              type="url"
-              name="docx_url"
-              className="form-input"
-              placeholder="https://epata2.pages.dev/.../KA01.docx"
-              value={formData.docx_url}
-              onChange={handleChange}
-            />
-          </div>
+          {/* Row 3: 2-column Grid (DOCX URL + YouTube Video URL) */}
+          <div className="form-row-equal-2">
+            <div className="form-group">
+              <label className="form-label">DOCX Notes URL (Optional)</label>
+              <input
+                type="url"
+                name="docx_url"
+                className="form-input"
+                placeholder="https://epata-notes.pages.dev/.../KA01.docx"
+                value={formData.docx_url}
+                onChange={handleChange}
+              />
+            </div>
 
-          <div className="form-group">
-            <label className="form-label">YouTube Video URL (Optional)</label>
-            <input
-              type="url"
-              name="video_url"
-              className="form-input"
-              placeholder="https://www.youtube.com/watch?v=..."
-              value={formData.video_url}
-              onChange={handleChange}
-            />
+            <div className="form-group">
+              <label className="form-label">YouTube Video URL (Optional)</label>
+              <input
+                type="url"
+                name="video_url"
+                className="form-input"
+                placeholder="https://www.youtube.com/watch?v=..."
+                value={formData.video_url}
+                onChange={handleChange}
+              />
+            </div>
           </div>
 
           {/* Multiple External Links / Study Resources Section */}

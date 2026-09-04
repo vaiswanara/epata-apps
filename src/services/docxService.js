@@ -114,12 +114,18 @@ export const docxService = {
   async loadFromUrl(url, customName = '') {
     if (!url) throw new Error('No URL provided');
 
+    // Auto-fix typo if someone inputs epata-notes.dev instead of epata-notes.pages.dev
+    let normalizedUrl = url.trim();
+    if (normalizedUrl.includes('epata-notes.dev') && !normalizedUrl.includes('epata-notes.pages.dev')) {
+      normalizedUrl = normalizedUrl.replace('epata-notes.dev', 'epata-notes.pages.dev');
+    }
+
     let response = null;
     let lastError = null;
 
     // Try direct fetch
     try {
-      response = await fetch(url);
+      response = await fetch(normalizedUrl);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
     } catch (err) {
       lastError = err;
@@ -134,7 +140,7 @@ export const docxService = {
 
       for (const proxyFn of proxies) {
         try {
-          const proxyUrl = proxyFn(url);
+          const proxyUrl = proxyFn(normalizedUrl);
           const proxyRes = await fetch(proxyUrl);
           if (proxyRes.ok) {
             response = proxyRes;

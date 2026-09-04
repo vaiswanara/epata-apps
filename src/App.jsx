@@ -31,10 +31,34 @@ export default function App() {
     } catch {}
     return 'home';
   });
-  const [chapters, setChapters] = useState([]);
-  const [masterData, setMasterData] = useState({ languages: [], subjects: [], batches: [] });
-  const [liveClasses, setLiveClasses] = useState([]);
-  const [loadingChapters, setLoadingChapters] = useState(true);
+  const [chapters, setChapters] = useState(() => {
+    try {
+      const c = localStorage.getItem('epata_cache_chapters');
+      if (c) return JSON.parse(c);
+    } catch {}
+    return [];
+  });
+  const [masterData, setMasterData] = useState(() => {
+    try {
+      const m = localStorage.getItem('epata_cache_master');
+      if (m) return JSON.parse(m);
+    } catch {}
+    return { languages: [], subjects: [], batches: [] };
+  });
+  const [liveClasses, setLiveClasses] = useState(() => {
+    try {
+      const l = localStorage.getItem('epata_cache_live');
+      if (l) return JSON.parse(l);
+    } catch {}
+    return [];
+  });
+  const [loadingChapters, setLoadingChapters] = useState(() => {
+    try {
+      return !localStorage.getItem('epata_cache_chapters');
+    } catch {
+      return true;
+    }
+  });
   const [chaptersError, setChaptersError] = useState('');
 
   const [activeDoc, setActiveDoc] = useState(null);
@@ -91,7 +115,6 @@ export default function App() {
 
   // Fetch Chapters & Master Data from API
   const refreshAllData = useCallback(async () => {
-    setLoadingChapters(true);
     setChaptersError('');
     try {
       const [chaptersData, masterRes, liveRes] = await Promise.all([
@@ -102,6 +125,12 @@ export default function App() {
       setChapters(chaptersData);
       setMasterData(masterRes);
       setLiveClasses(liveRes);
+
+      try {
+        localStorage.setItem('epata_cache_chapters', JSON.stringify(chaptersData));
+        localStorage.setItem('epata_cache_master', JSON.stringify(masterRes));
+        localStorage.setItem('epata_cache_live', JSON.stringify(liveRes));
+      } catch {}
     } catch (err) {
       setChaptersError(err.message || 'Failed to load chapter registry.');
     } finally {
@@ -114,24 +143,30 @@ export default function App() {
     api.verifyAuth().then(isValid => setIsAdminAuthenticated(isValid));
   }, [refreshAllData]);
 
-  // PWA Splash Screen display for 3 seconds with smooth fade-out
+  // Instant / Smooth Splash Screen dismissal (0ms delay if cached, micro-fade when ready)
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const dismissSplash = () => {
       const splash = document.getElementById('pwa-splash-screen');
       if (splash) {
         splash.style.opacity = '0';
-        splash.style.transform = 'scale(1.04)';
+        splash.style.transform = 'scale(1.02)';
         splash.style.pointerEvents = 'none';
         setTimeout(() => {
           if (splash && splash.parentNode) {
             splash.parentNode.removeChild(splash);
           }
-        }, 550);
+        }, 300);
       }
-    }, 2800);
+    };
 
-    return () => clearTimeout(timer);
-  }, []);
+    if (!loadingChapters) {
+      const t = setTimeout(dismissSplash, 100);
+      return () => clearTimeout(t);
+    } else {
+      const fallbackTimer = setTimeout(dismissSplash, 1200);
+      return () => clearTimeout(fallbackTimer);
+    }
+  }, [loadingChapters]);
 
   // Load a document into the reader
   const openDocument = useCallback(async (docData, meta = null) => {
@@ -485,6 +520,7 @@ export default function App() {
           onOpenChapter={handleOpenChapter}
           onBackToLibrary={handleBackToLibrary}
           onGoHome={() => setView('home')}
+          onOpenLive={handleOpenLive}
         />
       )}
 

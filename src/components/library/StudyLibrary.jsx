@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   BookOpen, Upload, RefreshCw, Home, Search, X, 
-  Check, Globe, GraduationCap, Calendar, SlidersHorizontal, ChevronDown 
+  Check, Globe, GraduationCap, Calendar, SlidersHorizontal, ChevronDown, Video 
 } from 'lucide-react';
 import { ChapterCard } from './ChapterCard';
 import { VideoModal } from '../common/VideoModal';
 import { ExternalLinksModal } from '../common/ExternalLinksModal';
 import { YoutubeIcon } from '../common/YoutubeIcon';
-import { getChapterExternalLinks } from '../../utils/resourceUtils';
+import { getChapterExternalLinks, isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
 
 export function StudyLibrary({ 
   chapters, 
@@ -22,6 +22,7 @@ export function StudyLibrary({
   onRefresh, 
   onGoHome, 
   onOpenVideos,
+  onOpenLive,
   onTriggerUpdatePreview 
 }) {
   const [selectedLanguage, setSelectedLanguage] = useState(() => {
@@ -105,9 +106,8 @@ export function StudyLibrary({
     const set = new Set();
     if (masterData?.subjects?.length) {
       masterData.subjects.forEach(s => {
-        const sLang = (s.language || '').trim().toLowerCase();
         const isActive = (s.status || 'active').toLowerCase() !== 'inactive';
-        if (isActive && (!sLang || sLang === 'all' || sLang === selectedLanguage)) {
+        if (isActive && isLanguageMatch(s.language, selectedLanguage)) {
           set.add((s.id || s.name || '').trim().toLowerCase());
         }
       });
@@ -143,10 +143,8 @@ export function StudyLibrary({
     if (masterData?.batches?.length) {
       masterData.batches.forEach(b => {
         if ((b.status || 'active').toLowerCase() === 'inactive') return;
-        const bLang = (b.language || '').trim().toLowerCase();
-        const bSub = (b.subject || '').trim().toLowerCase();
-        const langMatch = !bLang || bLang === 'all' || bLang === curLang;
-        const subMatch = !bSub || bSub === 'all' || bSub === curSub;
+        const langMatch = isLanguageMatch(b.language, curLang);
+        const subMatch = isSubjectMatch(b.subject, curSub);
 
         const isUsedInChapters = publishedChapters.some(c => 
           (c.language || c.lang || '').trim().toLowerCase() === curLang &&
@@ -154,7 +152,7 @@ export function StudyLibrary({
           (c.batch || '').trim().toLowerCase() === (b.name || b.id || '').trim().toLowerCase()
         );
 
-        if ((bSub && bSub !== 'all' && subMatch && langMatch) || isUsedInChapters) {
+        if ((subMatch && langMatch) || isUsedInChapters) {
           set.add((b.name || b.id || '').trim());
         }
       });
@@ -318,24 +316,38 @@ export function StudyLibrary({
   return (
     <div className="library-screen">
       <div className="library-card">
-        {/* Top Bar with Home link & Video Hub button */}
+        {/* Top Bar with Home link & Live / Videos button */}
         <div className="library-top-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button className="admin-link-btn" onClick={onGoHome} title="Back to Home Page">
+          <button className="admin-link-btn" onClick={onGoHome} title="Home">
             <Home size={14} />
             <span>Home</span>
           </button>
 
-          {videoChaptersCount > 0 && (
-            <button 
-              type="button" 
-              className="video-hub-link-btn" 
-              onClick={onOpenVideos} 
-              title="Open Dedicated Video Lessons Gallery"
-            >
-              <YoutubeIcon size={15} color="#e50914" />
-              <span>Video Hub ({videoChaptersCount})</span>
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            {onOpenLive && (
+              <button 
+                type="button" 
+                className="admin-link-btn" 
+                onClick={onOpenLive} 
+                title="Live Classes on Google Meet"
+              >
+                <Video size={14} />
+                <span>Live</span>
+              </button>
+            )}
+
+            {videoChaptersCount > 0 && (
+              <button 
+                type="button" 
+                className="video-hub-link-btn" 
+                onClick={onOpenVideos} 
+                title="Videos"
+              >
+                <YoutubeIcon size={15} color="#e50914" />
+                <span>Videos</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Header Branding */}

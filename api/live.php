@@ -1,32 +1,11 @@
 <?php
 /**
  * e-PATA - Live Classes Management API
- * Handles Google Meet Live Sessions, Weekly Schedules, CSV Import & Export
+ * High-Performance SQLite Backend with CSV Import & Export and JSON Backup Dual-Sync
  */
 
 require_once __DIR__ . '/config.php';
-
-$liveDataFilePath = __DIR__ . '/data/live_classes.json';
-$distLiveFilePath = dirname(dirname(__DIR__)) . '/dist/api/data/live_classes.json';
-
-function getLiveClasses() {
-    global $liveDataFilePath;
-    if (!file_exists($liveDataFilePath)) {
-        return [];
-    }
-    $content = @file_get_contents($liveDataFilePath);
-    $data = json_decode($content, true);
-    return is_array($data) ? $data : [];
-}
-
-function saveLiveClasses($classes) {
-    global $liveDataFilePath, $distLiveFilePath;
-    $encoded = json_encode(array_values($classes), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-    @file_put_contents($liveDataFilePath, $encoded, LOCK_EX);
-    if (is_dir(dirname($distLiveFilePath))) {
-        @file_put_contents($distLiveFilePath, $encoded, LOCK_EX);
-    }
-}
+require_once __DIR__ . '/db.php';
 
 function getUpcomingDateForDay($dayName) {
     if (empty($dayName)) return '';
@@ -67,65 +46,101 @@ function normalizeDateStr($dateStr, $fallbackDay = '') {
     return $str;
 }
 
+function fetchLiveClassesFromDB(PDO $db) {
+    return $db->query('
+        SELECT id, title, subject, language, batch, day_of_week, date, time, duration_minutes, meet_url, instructor, topic, sort_order, status 
+        FROM live_classes 
+        ORDER BY sort_order ASC, id ASC
+    ')->fetchAll();
+}
+
+function syncSecondaryLiveBackups(PDO $db) {
+    try {
+        $classes = fetchLiveClassesFromDB($db);
+        $encoded = json_encode($classes, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+        $targets = [
+            getDataDirectory() . '/live_classes.json',
+            __DIR__ . '/data/live_classes.json',
+            dirname(dirname(__DIR__)) . '/api/data/live_classes.json',
+            dirname(dirname(__DIR__)) . '/dist/api/data/live_classes.json'
+        ];
+
+        $seen = [];
+        foreach ($targets as $t) {
+            $dir = dirname($t);
+            $realDir = realpath($dir);
+            if ($realDir && !isset($seen[$realDir]) && is_dir($realDir)) {
+                $seen[$realDir] = true;
+                @file_put_contents($realDir . '/live_classes.json', $encoded, LOCK_EX);
+            }
+        }
+    } catch (Exception $e) {
+        error_log('Live classes secondary backup failed: ' . $e->getMessage());
+    }
+}
+
 $method = $_SERVER['REQUEST_METHOD'];
 
-// Handle GET: Public retrieval of active live classes
-if ($method === 'GET') {
-    $action = isset($_GET['action']) ? $_GET['action'] : '';
+try {
+    $db = getDB();
 
-    if ($action === 'export_csv') {
-        validateAdminAuth();
-        $classes = getLiveClasses();
+    // Handle GET: Public retrieval or CSV export
+    if ($method === 'GET') {
+        $action = isset($_GET['action']) ? $_GET['action'] : '';
 
-        if (ob_get_level()) {
-            ob_end_clean();
+        if ($action === 'export_csv') {
+            validateAdminAuth();
+            $classes = fetchLiveClassesFromDB($db);
+
+            if (ob_get_level()) {
+                ob_end_clean();
+            }
+
+            header('Content-Type: text/csv; charset=UTF-8');
+            header('Content-Disposition: attachment; filename="live_classes_' . date('Y-m-d') . '.csv"');
+            header('Content-Description: File Transfer');
+            header('Content-Transfer-Encoding: binary');
+            header('Cache-Control: no-cache, no-store, must-revalidate');
+
+            // Output UTF-8 BOM for Excel Unicode support
+            echo "\xEF\xBB\xBF";
+
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['id', 'title', 'subject', 'language', 'batch', 'day_of_week', 'date', 'time', 'duration_minutes', 'meet_url', 'instructor', 'topic', 'status']);
+            foreach ($classes as $c) {
+                $dayOfWeek = $c['day_of_week'] ?? '';
+                $date = !empty($c['date']) ? $c['date'] : getUpcomingDateForDay($dayOfWeek);
+
+                fputcsv($out, [
+                    $c['id'] ?? '',
+                    $c['title'] ?? '',
+                    $c['subject'] ?? '',
+                    $c['language'] ?? '',
+                    $c['batch'] ?? '',
+                    $dayOfWeek,
+                    $date,
+                    $c['time'] ?? '',
+                    $c['duration_minutes'] ?? 90,
+                    $c['meet_url'] ?? '',
+                    $c['instructor'] ?? '',
+                    $c['topic'] ?? '',
+                    $c['status'] ?? 'active'
+                ]);
+            }
+            fclose($out);
+            exit();
         }
 
-        header('Content-Type: text/csv; charset=UTF-8');
-        header('Content-Disposition: attachment; filename="live_classes_' . date('Y-m-d') . '.csv"');
-        header('Content-Description: File Transfer');
-        header('Content-Transfer-Encoding: binary');
-        header('Cache-Control: no-cache, no-store, must-revalidate');
-
-        // Output UTF-8 BOM for Excel Unicode support
-        echo "\xEF\xBB\xBF";
-
-        $out = fopen('php://output', 'w');
-        fputcsv($out, ['id', 'title', 'subject', 'language', 'batch', 'day_of_week', 'date', 'time', 'duration_minutes', 'meet_url', 'instructor', 'topic', 'status']);
-        foreach ($classes as $c) {
-            $dayOfWeek = $c['day_of_week'] ?? '';
-            $date = !empty($c['date']) ? $c['date'] : getUpcomingDateForDay($dayOfWeek);
-
-            fputcsv($out, [
-                $c['id'] ?? '',
-                $c['title'] ?? '',
-                $c['subject'] ?? '',
-                $c['language'] ?? '',
-                $c['batch'] ?? '',
-                $dayOfWeek,
-                $date,
-                $c['time'] ?? '',
-                $c['duration_minutes'] ?? 90,
-                $c['meet_url'] ?? '',
-                $c['instructor'] ?? '',
-                $c['topic'] ?? '',
-                $c['status'] ?? 'active'
-            ]);
-        }
-        fclose($out);
+        echo json_encode([
+            'success' => true,
+            'data' => fetchLiveClassesFromDB($db)
+        ]);
         exit();
     }
 
-    echo json_encode([
-        'success' => true,
-        'data' => getLiveClasses()
-    ]);
-    exit();
-}
-
-// Handle POST: Admin operations (Save, Delete, Reorder, Import CSV)
-if ($method === 'POST') {
-    try {
+    // Handle POST: Admin operations (Save, Delete, Reorder, Import CSV)
+    if ($method === 'POST') {
         validateAdminAuth();
 
         $rawInput = file_get_contents('php://input');
@@ -218,9 +233,29 @@ if ($method === 'POST') {
                 exit();
             }
 
-            saveLiveClasses($imported);
-            echo json_encode(['success' => true, 'message' => count($imported) . ' live class sessions imported successfully.', 'count' => count($imported)]);
-            exit();
+            $db->beginTransaction();
+            try {
+                $db->exec('DELETE FROM live_classes');
+                $ins = $db->prepare('
+                    INSERT INTO live_classes (id, title, subject, language, batch, day_of_week, date, time, duration_minutes, meet_url, instructor, topic, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                foreach ($imported as $idx => $l) {
+                    $ins->execute([
+                        $l['id'], $l['title'], $l['subject'], $l['language'], $l['batch'],
+                        $l['day_of_week'], $l['date'], $l['time'], $l['duration_minutes'],
+                        $l['meet_url'], $l['instructor'], $l['topic'], $idx, $l['status']
+                    ]);
+                }
+                $db->commit();
+                syncSecondaryLiveBackups($db);
+
+                echo json_encode(['success' => true, 'message' => count($imported) . ' live class sessions imported successfully.', 'count' => count($imported)]);
+                exit();
+            } catch (Exception $e) {
+                $db->rollBack();
+                throw $e;
+            }
         }
 
         $action = isset($body['action']) ? $body['action'] : '';
@@ -234,41 +269,42 @@ if ($method === 'POST') {
                 exit();
             }
 
-            $classes = getLiveClasses();
             $id = !empty($item['id']) ? strtolower(trim($item['id'])) : ('live-' . time());
             $origId = isset($body['origId']) ? strtolower(trim($body['origId'])) : $id;
             $dayOfWeek = ucfirst(strtolower(trim($item['day_of_week'] ?? '')));
 
-            $record = [
-                'id' => $id,
-                'title' => trim($item['title']),
-                'subject' => strtolower(trim($item['subject'] ?? 'astrology')),
-                'language' => strtolower(trim($item['language'] ?? 'kannada')),
-                'batch' => trim($item['batch'] ?? '2025'),
-                'day_of_week' => $dayOfWeek,
-                'date' => normalizeDateStr(trim($item['date'] ?? ''), $dayOfWeek),
-                'time' => trim($item['time'] ?? '07:30 AM'),
-                'duration_minutes' => intval($item['duration_minutes'] ?? 90),
-                'meet_url' => trim($item['meet_url'] ?? ''),
-                'instructor' => trim($item['instructor'] ?? 'Vaiswanara'),
-                'topic' => trim($item['topic'] ?? ''),
-                'status' => strtolower(trim($item['status'] ?? 'active'))
-            ];
+            $title = trim($item['title']);
+            $subject = strtolower(trim($item['subject'] ?? 'astrology'));
+            $language = strtolower(trim($item['language'] ?? 'kannada'));
+            $batch = trim($item['batch'] ?? '2025');
+            $date = normalizeDateStr(trim($item['date'] ?? ''), $dayOfWeek);
+            $time = trim($item['time'] ?? '07:30 AM');
+            $duration = intval($item['duration_minutes'] ?? 90);
+            $meetUrl = trim($item['meet_url'] ?? '');
+            $instructor = trim($item['instructor'] ?? 'Vaiswanara');
+            $topic = trim($item['topic'] ?? '');
+            $status = strtolower(trim($item['status'] ?? 'active'));
 
-            $found = false;
-            foreach ($classes as $idx => $c) {
-                if (strtolower($c['id']) === $origId) {
-                    $classes[$idx] = $record;
-                    $found = true;
-                    break;
-                }
+            $check = $db->prepare('SELECT COUNT(*) FROM live_classes WHERE id = ?');
+            $check->execute([$origId]);
+
+            if ($check->fetchColumn() > 0) {
+                $stmt = $db->prepare('
+                    UPDATE live_classes 
+                    SET id = ?, title = ?, subject = ?, language = ?, batch = ?, day_of_week = ?, date = ?, time = ?, duration_minutes = ?, meet_url = ?, instructor = ?, topic = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                ');
+                $stmt->execute([$id, $title, $subject, $language, $batch, $dayOfWeek, $date, $time, $duration, $meetUrl, $instructor, $topic, $status, $origId]);
+            } else {
+                $maxOrder = $db->query('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM live_classes')->fetchColumn();
+                $stmt = $db->prepare('
+                    INSERT INTO live_classes (id, title, subject, language, batch, day_of_week, date, time, duration_minutes, meet_url, instructor, topic, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                $stmt->execute([$id, $title, $subject, $language, $batch, $dayOfWeek, $date, $time, $duration, $meetUrl, $instructor, $topic, $maxOrder, $status]);
             }
 
-            if (!$found) {
-                $classes[] = $record;
-            }
-
-            saveLiveClasses($classes);
+            syncSecondaryLiveBackups($db);
             echo json_encode(['success' => true, 'message' => 'Live class session saved successfully.']);
             exit();
         }
@@ -276,33 +312,53 @@ if ($method === 'POST') {
         // 2. Delete
         if ($action === 'delete') {
             $id = isset($body['id']) ? strtolower(trim($body['id'])) : '';
-            $classes = getLiveClasses();
-            $filtered = array_values(array_filter($classes, function($c) use ($id) {
-                return strtolower($c['id']) !== $id;
-            }));
+            if (!$id) {
+                http_response_code(400);
+                echo json_encode(['success' => false, 'message' => 'Valid live class ID is required to delete.']);
+                exit();
+            }
 
-            saveLiveClasses($filtered);
-            echo json_encode(['success' => true, 'message' => 'Live class deleted successfully.']);
+            $stmt = $db->prepare('DELETE FROM live_classes WHERE id = ?');
+            $stmt->execute([$id]);
+
+            syncSecondaryLiveBackups($db);
+            echo json_encode(['success' => true, 'message' => 'Live class session deleted successfully.']);
             exit();
         }
 
         // 3. Reorder
         if ($action === 'reorder') {
-            $items = isset($body['items']) ? $body['items'] : null;
-            if (!is_array($items)) {
+            $classes = isset($body['classes']) ? $body['classes'] : [];
+            if (!is_array($classes)) {
                 http_response_code(400);
-                echo json_encode(['success' => false, 'message' => 'Items array required for reordering.']);
+                echo json_encode(['success' => false, 'message' => 'Classes array required for reordering.']);
                 exit();
             }
-            saveLiveClasses($items);
-            echo json_encode(['success' => true, 'message' => 'Live classes reordered successfully.']);
-            exit();
+
+            $db->beginTransaction();
+            try {
+                $upd = $db->prepare('UPDATE live_classes SET sort_order = ? WHERE id = ?');
+                foreach ($classes as $idx => $c) {
+                    $upd->execute([$idx, $c['id'] ?? '']);
+                }
+                $db->commit();
+                syncSecondaryLiveBackups($db);
+                echo json_encode(['success' => true, 'message' => 'Live classes reordered successfully.']);
+                exit();
+            } catch (Exception $e) {
+                $db->rollBack();
+                throw $e;
+            }
         }
 
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Unknown action.']);
-    } catch (Throwable $e) {
-        http_response_code(500);
-        echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => 'Invalid action specified.']);
+        exit();
     }
+
+    http_response_code(405);
+    echo json_encode(['success' => false, 'message' => 'Method not allowed.']);
+} catch (Throwable $e) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'Server error: ' . $e->getMessage()]);
 }

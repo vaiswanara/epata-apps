@@ -1,12 +1,12 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Edit2, Trash2, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, X } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { api } from '../../services/api';
 
 export function BatchManager({ batches = [], languages = [], subjects = [], chapters = [], onRefresh, showFeedback }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [form, setForm] = useState({ id: '', name: '', language: 'all', subject: 'all', status: 'active' });
+  const [form, setForm] = useState({ id: '', name: '', language: 'kannada', subject: 'astrology', status: 'active' });
   const [saving, setSaving] = useState(false);
 
   const [filterLang, setFilterLang] = useState('all');
@@ -15,69 +15,56 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
   const [itemToDelete, setItemToDelete] = useState(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
-  // Available subjects based on filterLang
-  const availableSubjectsForFilter = useMemo(() => {
+  // Available subjects for the top filter based on filterLang
+  const availableFilterSubjects = useMemo(() => {
     if (filterLang === 'all') return subjects;
-    return subjects.filter(s => !s.language || s.language === 'all' || s.language.toLowerCase() === filterLang.toLowerCase());
+    return subjects.filter(s => (s.language || '').toLowerCase() === filterLang.toLowerCase());
   }, [subjects, filterLang]);
 
-  // Compute chapter counts and contexts for each batch
+  // Available subjects for the Add/Edit form based on form.language
+  const availableFormSubjects = useMemo(() => {
+    return subjects.filter(s => (s.language || '').toLowerCase() === (form.language || '').toLowerCase());
+  }, [subjects, form.language]);
+
+  // Compute chapter counts for each batch scoped by language + subject + batch
   const batchMeta = useMemo(() => {
-    const meta = {};
+    const counts = {};
     (chapters || []).forEach(c => {
+      const lang = (c.language || c.lang || '').trim().toLowerCase();
+      const sub = (c.subject || '').trim().toLowerCase();
       const bName = (c.batch || '').trim().toLowerCase();
       if (!bName) return;
-      if (!meta[bName]) {
-        meta[bName] = { count: 0, languages: new Set(), subjects: new Set() };
-      }
-      meta[bName].count++;
-      if (c.language) meta[bName].languages.add(c.language.toLowerCase());
-      if (c.subject) meta[bName].subjects.add(c.subject.toLowerCase());
+      const key = `${lang}_${sub}_${bName}`;
+      counts[key] = (counts[key] || 0) + 1;
     });
-    return meta;
+    return counts;
   }, [chapters]);
 
   // Filter batches based on filterLang and filterSubject
   const filtered = useMemo(() => {
-    return (batches || []).filter(b => {
-      const bKey = (b.name || b.id || '').trim().toLowerCase();
-      const meta = batchMeta[bKey] || { count: 0, languages: new Set(), subjects: new Set() };
-
-      // Language check
-      let matchLang = filterLang === 'all';
-      if (!matchLang) {
-        if (b.language && (b.language === 'all' || b.language.toLowerCase() === filterLang.toLowerCase())) {
-          matchLang = true;
-        } else if (meta.languages.has(filterLang.toLowerCase())) {
-          matchLang = true;
-        }
-      }
-
-      // Subject check
-      let matchSub = filterSubject === 'all';
-      if (!matchSub) {
-        if (b.subject && (b.subject === 'all' || b.subject.toLowerCase() === filterSubject.toLowerCase())) {
-          matchSub = true;
-        } else if (meta.subjects.has(filterSubject.toLowerCase())) {
-          matchSub = true;
-        }
-      }
-
+    return batches.filter(b => {
+      const matchLang = filterLang === 'all' || (b.language || '').toLowerCase() === filterLang.toLowerCase();
+      const matchSub = filterSubject === 'all' || (b.subject || '').toLowerCase() === filterSubject.toLowerCase();
       return matchLang && matchSub;
     });
-  }, [batches, filterLang, filterSubject, batchMeta]);
+  }, [batches, filterLang, filterSubject]);
 
-  // Handle reorder within filtered view
   const handleMove = async (batchItem, direction) => {
-    const currentFilteredIdx = filtered.findIndex(b => b.id === batchItem.id);
+    const currentFilteredIdx = filtered.findIndex(b => 
+      b.id === batchItem.id && b.language === batchItem.language && b.subject === batchItem.subject
+    );
     const targetFilteredIdx = direction === 'up' ? currentFilteredIdx - 1 : currentFilteredIdx + 1;
     if (targetFilteredIdx < 0 || targetFilteredIdx >= filtered.length) return;
 
     const targetItem = filtered[targetFilteredIdx];
 
     const newItems = [...batches];
-    const idxA = newItems.findIndex(b => b.id === batchItem.id);
-    const idxB = newItems.findIndex(b => b.id === targetItem.id);
+    const idxA = newItems.findIndex(b => 
+      b.id === batchItem.id && b.language === batchItem.language && b.subject === batchItem.subject
+    );
+    const idxB = newItems.findIndex(b => 
+      b.id === targetItem.id && b.language === targetItem.language && b.subject === targetItem.subject
+    );
     if (idxA === -1 || idxB === -1) return;
 
     const temp = newItems[idxA];
@@ -95,11 +82,17 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
 
   const openAdd = () => {
     setEditingItem(null);
+    const defaultLang = filterLang !== 'all' ? filterLang : (languages[0]?.id || 'kannada');
+    const validSubs = subjects.filter(s => (s.language || '').toLowerCase() === defaultLang.toLowerCase());
+    const defaultSub = filterSubject !== 'all' && validSubs.some(s => s.id === filterSubject)
+      ? filterSubject
+      : (validSubs[0]?.id || 'astrology');
+
     setForm({
       id: '',
       name: '',
-      language: filterLang !== 'all' ? filterLang : 'all',
-      subject: filterSubject !== 'all' ? filterSubject : 'all',
+      language: defaultLang,
+      subject: defaultSub,
       status: 'active'
     });
     setModalOpen(true);
@@ -110,8 +103,8 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
     setForm({
       id: b.id,
       name: b.name,
-      language: b.language || 'all',
-      subject: b.subject || 'all',
+      language: b.language || 'kannada',
+      subject: b.subject || 'astrology',
       status: b.status || 'active'
     });
     setModalOpen(true);
@@ -123,7 +116,12 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
 
     setSaving(true);
     try {
-      await api.saveMasterItem('batches', form, editingItem ? editingItem.id : null);
+      await api.saveMasterItem(
+        'batches',
+        form,
+        editingItem ? editingItem.id : null,
+        editingItem ? { language: editingItem.language, subject: editingItem.subject } : null
+      );
       showFeedback(`Batch "${form.name}" saved successfully.`);
       setModalOpen(false);
       await onRefresh();
@@ -136,7 +134,7 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
 
   const handleToggle = async (b) => {
     try {
-      await api.toggleMasterStatus('batches', b.id);
+      await api.toggleMasterStatus('batches', { id: b.id, language: b.language, subject: b.subject });
       showFeedback(`Status for "${b.name}" updated.`);
       await onRefresh();
     } catch (err) {
@@ -152,7 +150,11 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
   const executeDelete = async () => {
     if (!itemToDelete) return;
     try {
-      await api.deleteMasterItem('batches', itemToDelete.id);
+      await api.deleteMasterItem('batches', { 
+        id: itemToDelete.id, 
+        language: itemToDelete.language, 
+        subject: itemToDelete.subject 
+      });
       showFeedback(`Batch "${itemToDelete.name}" deleted successfully.`);
       setDeleteModalOpen(false);
       setItemToDelete(null);
@@ -162,13 +164,23 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
     }
   };
 
+  const handleModalLangChange = (newLang) => {
+    const validSubs = subjects.filter(s => (s.language || '').toLowerCase() === newLang.toLowerCase());
+    const nextSub = validSubs.some(s => s.id === form.subject) ? form.subject : (validSubs[0]?.id || '');
+    setForm(prev => ({
+      ...prev,
+      language: newLang,
+      subject: nextSub
+    }));
+  };
+
   return (
     <div>
       {/* Top Header with Filters */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
           <h2 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)' }}>Batches Master</h2>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Manage and reorder study batches filtered by Language and Subject</p>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Manage and reorder study cohorts (Language ➔ Subject ➔ Batch)</p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -177,7 +189,14 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
             className="form-select"
             value={filterLang}
             onChange={(e) => {
-              setFilterLang(e.target.value);
+              const newLang = e.target.value;
+              setFilterLang(newLang);
+              if (filterSubject !== 'all') {
+                const valid = subjects.filter(s => newLang === 'all' || (s.language || '').toLowerCase() === newLang.toLowerCase());
+                if (!valid.some(s => s.id === filterSubject)) {
+                  setFilterSubject('all');
+                }
+              }
             }}
             style={{ padding: '0.45rem 0.8rem', fontSize: '0.82rem' }}
           >
@@ -195,8 +214,10 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
             style={{ padding: '0.45rem 0.8rem', fontSize: '0.82rem' }}
           >
             <option value="all">All Subjects</option>
-            {availableSubjectsForFilter.map(s => (
-              <option key={s.id} value={s.id}>{s.name}</option>
+            {availableFilterSubjects.map(s => (
+              <option key={`${s.language}_${s.id}`} value={s.id}>
+                {s.name} {filterLang === 'all' ? `(${s.language})` : ''}
+              </option>
             ))}
           </select>
 
@@ -215,8 +236,8 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
               <th style={{ width: 40 }}>Order</th>
               <th>Batch Code / ID</th>
               <th>Display Label</th>
-              <th>Assigned Subject</th>
-              <th>Assigned Language</th>
+              <th>Language</th>
+              <th>Subject</th>
               <th style={{ textAlign: 'center' }}>Chapters</th>
               <th>Status</th>
               <th style={{ textAlign: 'right' }}>Actions</th>
@@ -226,13 +247,17 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
             {filtered.length > 0 ? (
               filtered.map((b, idx) => {
                 const isActive = (b.status || 'active') === 'active';
+                const langKey = (b.language || '').toLowerCase();
+                const subKey = (b.subject || '').toLowerCase();
                 const bKey = (b.name || b.id || '').trim().toLowerCase();
-                const count = batchMeta[bKey]?.count || 0;
-                const subjObj = subjects.find(s => s.id === b.subject);
-                const langObj = languages.find(l => l.id === b.language);
+                const countKey = `${langKey}_${subKey}_${bKey}`;
+                const count = batchMeta[countKey] || 0;
+
+                const langObj = languages.find(l => (l.id || '').toLowerCase() === langKey);
+                const subjObj = subjects.find(s => (s.id || '').toLowerCase() === subKey && (s.language || '').toLowerCase() === langKey);
 
                 return (
-                  <tr key={b.id}>
+                  <tr key={`${b.language}_${b.subject}_${b.id}`}>
                     <td>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                         <button
@@ -260,19 +285,18 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                     <td style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{b.id}</td>
                     <td style={{ fontWeight: 600 }}>{b.name}</td>
                     <td>
-                      {b.subject === 'all' || !b.subject ? (
-                        <span style={{ color: '#0284c7', fontWeight: 600, fontSize: '0.82rem' }}>All Subjects</span>
-                      ) : (
-                        subjObj ? subjObj.name : b.subject
-                      )}
+                      <span style={{ 
+                        fontSize: '0.74rem', 
+                        padding: '2px 8px', 
+                        borderRadius: '12px', 
+                        background: 'var(--bg-card-header)', 
+                        border: '1px solid var(--border-color)',
+                        fontWeight: 600
+                      }}>
+                        {langObj?.name || b.language}
+                      </span>
                     </td>
-                    <td>
-                      {b.language === 'all' || !b.language ? (
-                        <span style={{ color: '#0284c7', fontWeight: 600, fontSize: '0.82rem' }}>All Languages</span>
-                      ) : (
-                        langObj ? langObj.name : b.language
-                      )}
-                    </td>
+                    <td>{subjObj?.name || b.subject}</td>
                     <td style={{ textAlign: 'center' }}>
                       <span style={{ 
                         padding: '2px 8px', 
@@ -321,13 +345,52 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
       {/* Add / Edit Modal */}
       {modalOpen && (
         <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '1rem' }}>
-              {editingItem ? 'Edit Batch' : 'Add New Batch'}
-            </h3>
-            <form onSubmit={handleSubmit}>
+          <div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <h2 className="modal-title">
+                {editingItem ? 'Edit Batch' : 'Add New Batch'}
+              </h2>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => setModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="modal-form">
               <div className="form-group">
-                <label className="form-label">Batch ID (e.g. 2025, 2023, q & a) *</label>
+                <label className="form-label">Language *</label>
+                <select
+                  className="form-select"
+                  value={form.language}
+                  onChange={(e) => handleModalLangChange(e.target.value)}
+                  required
+                >
+                  {languages.map(l => (
+                    <option key={l.id} value={l.id}>{l.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Associated Subject *</label>
+                <select
+                  className="form-select"
+                  value={form.subject}
+                  onChange={(e) => setForm({ ...form, subject: e.target.value })}
+                  required
+                >
+                  {availableFormSubjects.map(s => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Batch ID (e.g. 2025, 2026, 2023) *</label>
                 <input
                   type="text"
                   className="form-input"
@@ -338,7 +401,7 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
               </div>
 
               <div className="form-group">
-                <label className="form-label">Display Label (e.g. 2025, Q & A) *</label>
+                <label className="form-label">Display Label (e.g. 2025, 2026) *</label>
                 <input
                   type="text"
                   className="form-input"
@@ -346,34 +409,6 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   required
                 />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Associated Subject *</label>
-                <select
-                  className="form-select"
-                  value={form.subject || 'all'}
-                  onChange={(e) => setForm({ ...form, subject: e.target.value })}
-                >
-                  <option value="all">All Subjects (Universal)</option>
-                  {subjects.map(s => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Associated Language *</label>
-                <select
-                  className="form-select"
-                  value={form.language || 'all'}
-                  onChange={(e) => setForm({ ...form, language: e.target.value })}
-                >
-                  <option value="all">All Languages (Universal)</option>
-                  {languages.map(l => (
-                    <option key={l.id} value={l.id}>{l.name}</option>
-                  ))}
-                </select>
               </div>
 
               <div className="form-group">
@@ -388,7 +423,7 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                 </select>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', marginTop: '1.5rem' }}>
+              <div className="modal-actions">
                 <button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}>
                   Cancel
                 </button>
@@ -401,11 +436,11 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
         </div>
       )}
 
-      {/* Delete Confirmation */}
+      {/* Confirmation Modal */}
       <ConfirmModal
         isOpen={deleteModalOpen}
         title="Delete Batch"
-        message={`Are you sure you want to delete batch "${itemToDelete?.name || ''}"?`}
+        message={`Are you sure you want to delete batch "${itemToDelete?.name || ''}" (${itemToDelete?.id || ''})? Make sure no chapters depend on this batch.`}
         onConfirm={executeDelete}
         onCancel={() => { setDeleteModalOpen(false); setItemToDelete(null); }}
       />

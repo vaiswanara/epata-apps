@@ -15,6 +15,7 @@ import { BackupRestoreManager } from './BackupRestoreManager';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { VideoModal } from '../common/VideoModal';
 import { api } from '../../services/api';
+import { isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
 
 export function AdminDashboard({
   chapters,
@@ -71,12 +72,13 @@ export function AdminDashboard({
 
   const subjectsList = useMemo(() => {
     const list = [...(masterData?.subjects || [])];
-    const existing = new Set(list.map(s => (s.id || s.name || '').toLowerCase()));
+    const existing = new Set(list.map(s => `${(s.language || '').toLowerCase()}_${(s.id || s.name || '').toLowerCase()}`));
     (chapters || []).forEach(c => {
+      const lang = (c.language || c.lang || '').trim().toLowerCase();
       const id = (c.subject || '').trim().toLowerCase();
-      if (id && !existing.has(id)) {
-        existing.add(id);
-        list.push({ id, name: capitalize(id), language: 'all', status: 'active' });
+      if (id && lang && !existing.has(`${lang}_${id}`)) {
+        existing.add(`${lang}_${id}`);
+        list.push({ id, name: capitalize(id), language: lang, status: 'active' });
       }
     });
     return list;
@@ -84,17 +86,61 @@ export function AdminDashboard({
 
   const batchesList = useMemo(() => {
     const list = [...(masterData?.batches || [])];
-    const existing = new Set(list.map(b => (b.id || b.name || '').toLowerCase()));
+    const existing = new Set(list.map(b => `${(b.language || '').toLowerCase()}_${(b.subject || '').toLowerCase()}_${(b.id || b.name || '').toLowerCase()}`));
     (chapters || []).forEach(c => {
+      const lang = (c.language || c.lang || '').trim().toLowerCase();
+      const sub = (c.subject || '').trim().toLowerCase();
       const raw = (c.batch || '').trim();
       const id = raw.toLowerCase();
-      if (id && !existing.has(id)) {
-        existing.add(id);
-        list.push({ id, name: raw, status: 'active' });
+      if (id && lang && sub && !existing.has(`${lang}_${sub}_${id}`)) {
+        existing.add(`${lang}_${sub}_${id}`);
+        list.push({ id, name: raw, language: lang, subject: sub, status: 'active' });
       }
     });
     return list;
   }, [masterData, chapters]);
+
+  // Cascading Filter: Subjects available for currently selected filterLang
+  const availableSubjectsForFilter = useMemo(() => {
+    if (filterLang === 'all') return subjectsList;
+    const langKey = filterLang.toLowerCase();
+
+    return subjectsList.filter(s => {
+      const subLang = (s.language || '').toLowerCase().trim();
+      return subLang === langKey;
+    });
+  }, [subjectsList, filterLang]);
+
+  // Cascading Filter: Batches available for filterLang AND filterSubject
+  const availableBatchesForFilter = useMemo(() => {
+    const langKey = filterLang.toLowerCase();
+    const subKey = filterSubject.toLowerCase();
+
+    return batchesList.filter(b => {
+      const bLang = (b.language || '').toLowerCase().trim();
+      const bSub = (b.subject || '').toLowerCase().trim();
+
+      const matchLang = langKey === 'all' || bLang === langKey;
+      const matchSub = subKey === 'all' || bSub === subKey;
+      return matchLang && matchSub;
+    });
+  }, [batchesList, filterLang, filterSubject]);
+
+  const handleFilterLangChange = (newLang) => {
+    setFilterLang(newLang);
+    if (filterSubject !== 'all') {
+      const validSubs = availableSubjectsForFilter.map(s => (s.id || s.name || '').toLowerCase());
+      if (!validSubs.includes(filterSubject.toLowerCase())) {
+        setFilterSubject('all');
+      }
+    }
+    setFilterBatch('all');
+  };
+
+  const handleFilterSubjectChange = (newSub) => {
+    setFilterSubject(newSub);
+    setFilterBatch('all');
+  };
 
   // Summary Statistics
   const stats = useMemo(() => {
@@ -552,7 +598,7 @@ export function AdminDashboard({
                 <select
                   className="form-select"
                   value={filterLang}
-                  onChange={(e) => setFilterLang(e.target.value)}
+                  onChange={(e) => handleFilterLangChange(e.target.value)}
                 >
                   <option value="all">All Languages</option>
                   {languagesList.map(l => (
@@ -563,10 +609,10 @@ export function AdminDashboard({
                 <select
                   className="form-select"
                   value={filterSubject}
-                  onChange={(e) => setFilterSubject(e.target.value)}
+                  onChange={(e) => handleFilterSubjectChange(e.target.value)}
                 >
                   <option value="all">All Subjects</option>
-                  {subjectsList.map(s => (
+                  {availableSubjectsForFilter.map(s => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
                 </select>
@@ -577,7 +623,7 @@ export function AdminDashboard({
                   onChange={(e) => setFilterBatch(e.target.value)}
                 >
                   <option value="all">All Batches</option>
-                  {batchesList.map(b => (
+                  {availableBatchesForFilter.map(b => (
                     <option key={b.id} value={b.name || b.id}>{b.name || b.id}</option>
                   ))}
                 </select>
@@ -656,29 +702,41 @@ export function AdminDashboard({
                           <td>{chap.subject}</td>
                           <td>{chap.batch}</td>
 
-                          {/* Media Resources Status */}
+                          {/* Media Resources: Clean Icon-only Launchers */}
                           <td>
                             <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
                               {hasDocx && (
-                                <span className="media-badge docx" title="DOCX notes attached">
-                                  <FileText size={12} />
-                                  <span>DOCX</span>
-                                </span>
+                                <button
+                                  type="button"
+                                  className="media-icon-badge docx"
+                                  onClick={() => onPreviewChapter(chap)}
+                                  title="DOCX Study Material - Click to preview"
+                                >
+                                  <FileText size={15} />
+                                </button>
                               )}
                               {hasVideo && (
-                                <span className="media-badge video" title="YouTube video attached">
-                                  <YoutubeIcon size={12} color="#e50914" />
-                                  <span>Video</span>
-                                </span>
+                                <button
+                                  type="button"
+                                  className="media-icon-badge video"
+                                  onClick={() => setPreviewVideoChapter(chap)}
+                                  title="YouTube Video - Click to play"
+                                >
+                                  <YoutubeIcon size={15} color="#e50914" />
+                                </button>
                               )}
                               {hasExternal && (
-                                <span className="media-badge link" title="External link / resource attached" style={{ color: '#0284c7', background: 'rgba(14,165,233,0.1)' }}>
-                                  <ExternalLink size={12} />
-                                  <span>Link</span>
-                                </span>
+                                <button
+                                  type="button"
+                                  className="media-icon-badge link"
+                                  onClick={() => window.open(extUrl, '_blank', 'noopener,noreferrer')}
+                                  title="External Resource - Click to open"
+                                >
+                                  <ExternalLink size={15} />
+                                </button>
                               )}
                               {!hasDocx && !hasVideo && !hasExternal && (
-                                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>None</span>
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>—</span>
                               )}
                             </div>
                           </td>
@@ -695,41 +753,11 @@ export function AdminDashboard({
                             </button>
                           </td>
 
+                          {/* Admin Management Actions: Edit & Delete Only */}
                           <td style={{ textAlign: 'right' }}>
-                            <div style={{ display: 'inline-flex', gap: '0.3rem' }}>
-                              {hasDocx && (
-                                <button
-                                  className="table-action-btn"
-                                  onClick={() => onPreviewChapter(chap)}
-                                  title="Preview in DOCX Reader"
-                                >
-                                  <Eye size={16} />
-                                </button>
-                              )}
-
-                              {hasVideo && (
-                                <button
-                                  className="table-action-btn"
-                                  onClick={() => setPreviewVideoChapter(chap)}
-                                  title="Play YouTube Video"
-                                  style={{ color: '#e50914' }}
-                                >
-                                  <YoutubeIcon size={16} color="#e50914" />
-                                </button>
-                              )}
-
-                              {hasExternal && (
-                                <button
-                                  className="table-action-btn"
-                                  onClick={() => window.open(extUrl, '_blank', 'noopener,noreferrer')}
-                                  title="Open External Resource"
-                                  style={{ color: '#0284c7' }}
-                                >
-                                  <ExternalLink size={16} />
-                                </button>
-                              )}
-
+                            <div style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center', justifyContent: 'flex-end' }}>
                               <button
+                                type="button"
                                 className="table-action-btn"
                                 onClick={() => {
                                   setChapterToEdit(chap);
@@ -741,6 +769,7 @@ export function AdminDashboard({
                               </button>
 
                               <button
+                                type="button"
                                 className="table-action-btn delete"
                                 onClick={() => confirmDeleteChapter(chap)}
                                 title="Delete Chapter"
@@ -810,6 +839,7 @@ export function AdminDashboard({
               languages={languagesList}
               subjects={subjectsList}
               batches={batchesList}
+              masterData={masterData}
               onRefresh={onRefresh}
               showFeedback={showFeedback}
             />
@@ -835,6 +865,7 @@ export function AdminDashboard({
           onSave={handleSaveChapter}
           chapterToEdit={chapterToEdit}
           masterData={masterData}
+          chapters={chapters}
         />
 
         {/* Fullscreen Video Player Modal for Admin Preview */}

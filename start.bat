@@ -26,6 +26,6 @@ echo Keep this window open while reading. Press Ctrl+C to stop.
 echo =======================================================
 echo.
 
-php -S localhost:8099 -t dist
+php -S localhost:8099 -t dist router.php
 
 pause

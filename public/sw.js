@@ -1,4 +1,4 @@
-const CACHE_NAME = 'epata-reader-v4';
+const CACHE_NAME = 'epata-reader-v5';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -46,11 +46,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. HTML Navigation requests: Instant App Shell (0ms Splash Screen Launch on iOS & Mobile)
+  // 2. HTML Navigation requests: Network first so users get latest updates immediately, fallback to cache when offline
   if (event.request.mode === 'navigate' || event.request.destination === 'document') {
     event.respondWith(
-      caches.match('./index.html').then((cachedIndex) => {
-        const fetchPromise = fetch(event.request).then((networkResponse) => {
+      fetch(event.request)
+        .then((networkResponse) => {
           if (networkResponse && networkResponse.status === 200) {
             const responseToCache = networkResponse.clone();
             caches.open(CACHE_NAME).then((cache) => {
@@ -58,11 +58,16 @@ self.addEventListener('fetch', (event) => {
             });
           }
           return networkResponse;
-        }).catch(() => null);
-
-        // Serve cached index immediately (0 delay), otherwise fallback to network fetch
-        return cachedIndex || fetchPromise;
-      })
+        })
+        .catch(async () => {
+          const cached = await caches.match('./index.html');
+          if (cached) return cached;
+          return new Response('Offline - No connection', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: new Headers({ 'Content-Type': 'text/plain' })
+          });
+        })
     );
     return;
   }

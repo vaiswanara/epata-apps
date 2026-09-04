@@ -448,64 +448,67 @@ export function DocxReader({
 
   // Render 3D Curl Next
   const renderDragCurlNext = useCallback((progress) => {
-    const nextPageHtml = getPageHtml(currentPage);
-    if (!nextPageHtml) return;
-
-    if (pageContentUnderRef.current && pageLayerUnderRef.current) {
-      pageContentUnderRef.current.innerHTML = nextPageHtml;
+    // Only inject under-layer HTML ONCE when drag/turn starts, NOT on every 16ms animation frame!
+    if (pageLayerUnderRef.current && pageLayerUnderRef.current.style.display !== 'flex') {
+      const nextPageHtml = getPageHtml(currentPage);
+      if (nextPageHtml && pageContentUnderRef.current) {
+        pageContentUnderRef.current.innerHTML = nextPageHtml;
+      }
       pageLayerUnderRef.current.style.display = 'flex';
     }
 
     const curlX = (1 - progress) * 100;
-    const shadowOpacity = Math.min(1, progress * 1.6);
+    const shadowOpacity = Math.min(1, progress * 1.5);
 
     if (pageLayerCurrentRef.current) {
-      pageLayerCurrentRef.current.style.clipPath = `polygon(0% 0%, ${curlX}% 0%, ${Math.max(0, curlX - 14)}% 100%, 0% 100%)`;
+      pageLayerCurrentRef.current.style.clipPath = `polygon(0% 0%, ${curlX}% 0%, ${Math.max(0, curlX - 8)}% 100%, 0% 100%)`;
     }
 
     if (curlFoldRef.current) {
       curlFoldRef.current.style.display = 'block';
       curlFoldRef.current.style.opacity = shadowOpacity;
       curlFoldRef.current.style.left = `${curlX}%`;
-      curlFoldRef.current.style.transform = `translateX(-50%) rotateY(${progress * 42}deg)`;
+      curlFoldRef.current.style.transform = `translateX(-50%) translateZ(0)`;
     }
   }, [getPageHtml, currentPage]);
 
   // Render 3D Curl Prev
   const renderDragCurlPrev = useCallback((progress) => {
-    const prevPageHtml = getPageHtml(currentPage - 2);
-    if (!prevPageHtml) return;
-
-    if (pageContentUnderRef.current && pageLayerUnderRef.current) {
-      pageContentUnderRef.current.innerHTML = getPageHtml(currentPage - 1);
+    // Only inject layer HTML ONCE when drag/turn starts, NOT on every 16ms animation frame!
+    if (pageLayerUnderRef.current && pageLayerUnderRef.current.style.display !== 'flex') {
+      const prevPageHtml = getPageHtml(currentPage - 2);
+      if (prevPageHtml) {
+        if (pageContentUnderRef.current) {
+          pageContentUnderRef.current.innerHTML = getPageHtml(currentPage - 1);
+        }
+        if (pageContentCurrentRef.current) {
+          pageContentCurrentRef.current.innerHTML = prevPageHtml;
+        }
+      }
       pageLayerUnderRef.current.style.display = 'flex';
     }
 
-    if (pageContentCurrentRef.current) {
-      pageContentCurrentRef.current.innerHTML = prevPageHtml;
-    }
-
     const curlX = progress * 100;
-    const shadowOpacity = Math.min(1, progress * 1.6);
+    const shadowOpacity = Math.min(1, progress * 1.5);
 
     if (pageLayerCurrentRef.current) {
-      pageLayerCurrentRef.current.style.clipPath = `polygon(0% 0%, ${curlX}% 0%, ${Math.max(0, curlX - 14)}% 100%, 0% 100%)`;
+      pageLayerCurrentRef.current.style.clipPath = `polygon(0% 0%, ${curlX}% 0%, ${Math.max(0, curlX - 8)}% 100%, 0% 100%)`;
     }
 
     if (curlFoldRef.current) {
       curlFoldRef.current.style.display = 'block';
       curlFoldRef.current.style.opacity = shadowOpacity;
       curlFoldRef.current.style.left = `${curlX}%`;
-      curlFoldRef.current.style.transform = `translateX(-50%) rotateY(${-(1 - progress) * 42}deg)`;
+      curlFoldRef.current.style.transform = `translateX(-50%) translateZ(0)`;
     }
   }, [getPageHtml, currentPage]);
 
-  // Animate Complete Flip
+  // Animate Complete Flip (Synchronous DOM swap to eliminate white blink/flash)
   const animateFlipComplete = useCallback((direction) => {
     animatingRef.current = true;
     const startProgress = dragProgressRef.current;
     const startTime = performance.now();
-    const duration = 240;
+    const duration = 220;
 
     const step = (now) => {
       const elapsed = now - startTime;
@@ -523,17 +526,28 @@ export function DocxReader({
         requestAnimationFrame(step);
       } else {
         animatingRef.current = false;
+        // 1. Immediately update pageContentCurrentRef with new page content BEFORE resetting layers
+        // This ensures the screen NEVER flashes the old page or a white blank screen!
         if (direction === 'next') {
-          setCurrentPage(prev => Math.min(totalPages, prev + 1));
+          const targetPage = Math.min(totalPages, currentPage + 1);
+          if (pageContentCurrentRef.current) {
+            pageContentCurrentRef.current.innerHTML = getPageHtml(targetPage - 1);
+          }
+          resetLayers();
+          setCurrentPage(targetPage);
         } else {
-          setCurrentPage(prev => Math.max(1, prev - 1));
+          const targetPage = Math.max(1, currentPage - 1);
+          if (pageContentCurrentRef.current) {
+            pageContentCurrentRef.current.innerHTML = getPageHtml(targetPage - 1);
+          }
+          resetLayers();
+          setCurrentPage(targetPage);
         }
-        resetLayers();
       }
     };
 
     requestAnimationFrame(step);
-  }, [renderDragCurlNext, renderDragCurlPrev, totalPages]);
+  }, [renderDragCurlNext, renderDragCurlPrev, totalPages, currentPage, getPageHtml]);
 
   // Animate Snap Back
   const animateFlipCancel = useCallback((direction) => {

@@ -1,0 +1,17 @@
+# e-PATA Study Reader - Robots Exclusion Standard
+# Prevent automated crawlers and AI bots from hammering APIs and database
+
+User-agent: *
+Disallow: /api/
+Disallow: /data/
+Disallow: /*.db$
+Disallow: /*.sqlite$
+Disallow: /*.json$
+Disallow: /*.csv$
+Disallow: /*.log$
+
+# Allow public UI pages
+Allow: /
+Allow: /index.html
+Allow: /assets/
+Allow: /icons/

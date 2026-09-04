@@ -9,31 +9,28 @@ function copyApiPlugin() {
     closeBundle() {
       const srcDir = path.resolve(__dirname, 'api');
       const destDir = path.resolve(__dirname, 'dist', 'api');
-      const srcDataDir = path.resolve(srcDir, 'data');
-      const destDataDir = path.resolve(destDir, 'data');
 
-      // 1. If live data exists in dist/api/data, sync it back to api/data so data is never lost
-      if (fs.existsSync(destDataDir)) {
-        if (!fs.existsSync(srcDataDir)) {
-          fs.mkdirSync(srcDataDir, { recursive: true });
-        }
-        const files = fs.readdirSync(destDataDir);
-        for (const file of files) {
-          const destFile = path.resolve(destDataDir, file);
-          const srcFile = path.resolve(srcDataDir, file);
-          try {
-            if (fs.statSync(destFile).isFile()) {
-              fs.copyFileSync(destFile, srcFile);
-            }
-          } catch {}
-        }
-      }
-
-      // 2. Copy PHP API scripts and assets into dist/api
+      // Copy PHP API scripts into dist/api, strictly EXCLUDING the data directory
       if (fs.existsSync(srcDir)) {
-        fs.cpSync(srcDir, destDir, { recursive: true });
-        console.log('✓ Successfully synchronized & bundled PHP API and data into dist/api');
+        if (!fs.existsSync(destDir)) {
+          fs.mkdirSync(destDir, { recursive: true });
+        }
+        const items = fs.readdirSync(srcDir);
+        for (const item of items) {
+          if (item.toLowerCase() === 'data') continue; // Skip raw data files
+          const srcItem = path.resolve(srcDir, item);
+          const destItem = path.resolve(destDir, item);
+          fs.cpSync(srcItem, destItem, { recursive: true });
+        }
       }
+
+      // Ensure dist/api/data is never present in dist
+      const destDataDir = path.resolve(destDir, 'data');
+      if (fs.existsSync(destDataDir)) {
+        fs.rmSync(destDataDir, { recursive: true, force: true });
+      }
+
+      console.log('✓ Successfully bundled PHP API into dist/api (data folder strictly excluded for security)');
     }
   }
 }
@@ -51,6 +48,12 @@ export default defineConfig({
     sourcemap: false
   },
   server: {
-    port: 5173
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8099',
+        changeOrigin: true
+      }
+    }
   }
 })

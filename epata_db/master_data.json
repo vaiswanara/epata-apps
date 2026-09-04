@@ -1,0 +1,70 @@
+{
+    "languages": [
+        {
+            "id": "kannada",
+            "name": "Kannada",
+            "status": "active"
+        },
+        {
+            "id": "telugu",
+            "name": "Telugu",
+            "status": "active"
+        }
+    ],
+    "subjects": [
+        {
+            "id": "astrology",
+            "name": "Astrology",
+            "language": "kannada",
+            "status": "active"
+        },
+        {
+            "id": "astrology",
+            "name": "Astrology",
+            "language": "telugu",
+            "status": "active"
+        },
+        {
+            "id": "psychology",
+            "name": "Psychology",
+            "language": "kannada",
+            "status": "active"
+        },
+        {
+            "id": "psychology",
+            "name": "Psychology",
+            "language": "telugu",
+            "status": "active"
+        }
+    ],
+    "batches": [
+        {
+            "id": "2025",
+            "name": "2025",
+            "language": "telugu",
+            "subject": "astrology",
+            "status": "active"
+        },
+        {
+            "id": "2025",
+            "name": "2025",
+            "language": "kannada",
+            "subject": "astrology",
+            "status": "active"
+        },
+        {
+            "id": "2023",
+            "name": "2023",
+            "language": "kannada",
+            "subject": "psychology",
+            "status": "active"
+        },
+        {
+            "id": "2025",
+            "name": "2025",
+            "language": "telugu",
+            "subject": "psychology",
+            "status": "active"
+        }
+    ]
+}

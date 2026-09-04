@@ -86,9 +86,12 @@ export const api = {
         cache: 'no-store'
       });
       if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.data)) {
-          return data.data;
+        const text = await res.text();
+        if (text && text.trim().startsWith('{')) {
+          const data = JSON.parse(text);
+          if (data.success && Array.isArray(data.data)) {
+            return data.data;
+          }
         }
       }
     } catch (err) {
@@ -102,7 +105,18 @@ export const api = {
       });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data)) return data;
+        if (Array.isArray(data) && data.length > 0) return data;
+      }
+    } catch {}
+
+    // Fallback directly to epata_db/chapters.json
+    try {
+      const res = await fetch(`./epata_db/chapters.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) return data;
       }
     } catch {}
 
@@ -255,9 +269,12 @@ export const api = {
         cache: 'no-store'
       });
       if (res.ok) {
-        const data = await res.json();
-        if (data.success && data.data) {
-          return data.data;
+        const text = await res.text();
+        if (text && text.trim().startsWith('{')) {
+          const data = JSON.parse(text);
+          if (data.success && data.data) {
+            return data.data;
+          }
         }
       }
     } catch (err) {
@@ -267,6 +284,14 @@ export const api = {
     // Direct JSON fallback
     try {
       const res = await fetch(`${API_BASE}/data/master_data.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) return await res.json();
+    } catch {}
+
+    // Direct epata_db JSON fallback
+    try {
+      const res = await fetch(`./epata_db/master_data.json?_t=${Date.now()}`, {
         cache: 'no-store'
       });
       if (res.ok) return await res.json();
@@ -289,7 +314,7 @@ export const api = {
     };
   },
 
-  async saveMasterItem(entity, itemData, originalId = null) {
+  async saveMasterItem(entity, itemData, originalId = null, originalContext = {}) {
     const token = this.getToken();
     const res = await fetch(`${API_BASE}/master.php`, {
       method: 'POST',
@@ -299,6 +324,8 @@ export const api = {
         action: 'save',
         data: itemData,
         originalId,
+        originalLanguage: originalContext?.language,
+        originalSubject: originalContext?.subject,
         token
       })
     });
@@ -310,17 +337,16 @@ export const api = {
     return data;
   },
 
-  async toggleMasterStatus(entity, id) {
+  async toggleMasterStatus(entity, identifier) {
     const token = this.getToken();
+    const payload = typeof identifier === 'object' && identifier !== null
+      ? { entity, action: 'toggle_status', ...identifier, token }
+      : { entity, action: 'toggle_status', id: identifier, token };
+
     const res = await fetch(`${API_BASE}/master.php`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
-      body: JSON.stringify({
-        entity,
-        action: 'toggle_status',
-        id,
-        token
-      })
+      body: JSON.stringify(payload)
     });
 
     const data = await res.json();
@@ -330,17 +356,16 @@ export const api = {
     return data;
   },
 
-  async deleteMasterItem(entity, id) {
+  async deleteMasterItem(entity, identifier) {
     const token = this.getToken();
+    const payload = typeof identifier === 'object' && identifier !== null
+      ? { entity, action: 'delete', ...identifier, token }
+      : { entity, action: 'delete', id: identifier, token };
+
     const res = await fetch(`${API_BASE}/master.php`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
-      body: JSON.stringify({
-        entity,
-        action: 'delete',
-        id,
-        token
-      })
+      body: JSON.stringify(payload)
     });
 
     const data = await res.json();
@@ -406,15 +431,57 @@ export const api = {
 
   // Live Classes Methods
   async getLiveClasses() {
-    const res = await fetch(`${API_BASE}/live.php`, {
-      method: 'GET',
-      headers: { 'Accept': 'application/json' }
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Failed to load live classes.');
+    try {
+      const res = await fetch(`${API_BASE}/live.php?_t=${Date.now()}`, {
+        method: 'GET',
+        headers: { 'Accept': 'application/json' },
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.trim().startsWith('{')) {
+          const data = JSON.parse(text);
+          if (data.success && Array.isArray(data.data)) {
+            return data.data;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('PHP API not reachable for live classes, attempting direct JSON fallback:', err);
     }
-    return data.data || [];
+
+    // Fallback 1: Direct JSON from api/data/live_classes.json
+    try {
+      const res = await fetch(`${API_BASE}/data/live_classes.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) return data;
+      }
+    } catch {}
+
+    // Fallback 2: Direct from epata_db/live_classes.json
+    try {
+      const res = await fetch(`./epata_db/live_classes.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) return data;
+      }
+    } catch {}
+
+    // Fallback 3: Cached data from localStorage
+    try {
+      const cached = localStorage.getItem('epata_cache_live');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+
+    return [];
   },
 
   async saveLiveClass(item, origId = null) {

@@ -98,6 +98,28 @@ export function LiveClassesPage({
     return str;
   }
 
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  function formatCardDate(classItem, occ) {
+    let d = null;
+    if (classItem.date && classItem.date.trim()) {
+      d = parseDateString(classItem.date);
+    } else if (occ) {
+      d = occ;
+    }
+
+    if (d && !isNaN(d.getTime())) {
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mmm = MONTH_NAMES[d.getMonth()];
+      const yyyy = d.getFullYear();
+      const day = classItem.day_of_week || DAY_NAMES[d.getDay()];
+      return `${day}, ${dd}-${mmm}-${yyyy}`;
+    }
+
+    return classItem.day_of_week || 'Scheduled';
+  }
+
   // Parse exact next occurrence strictly from CSV data
   const getNextOccurrence = (classItem) => {
     const st = (classItem.status || 'active').toLowerCase().trim();
@@ -208,6 +230,38 @@ export function LiveClassesPage({
     });
   }, [liveClasses, filterLang, filterSubject]);
 
+  // Available subjects for the filter dropdown (strictly matching filterLang, deduplicated)
+  const availableFilterSubjects = useMemo(() => {
+    const allSubs = masterData?.subjects || [];
+    let list = allSubs;
+    if (filterLang !== 'all') {
+      const curLang = filterLang.toLowerCase().trim();
+      list = allSubs.filter(s => (s.language || '').toLowerCase().trim() === curLang);
+    }
+    const unique = [];
+    const seen = new Set();
+    list.forEach(s => {
+      const id = (s.id || s.name || '').toLowerCase().trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        unique.push(s);
+      }
+    });
+    return unique;
+  }, [masterData, filterLang]);
+
+  const handleFilterLangChange = (newLang) => {
+    setFilterLang(newLang);
+    if (filterSubject !== 'all') {
+      const valid = (masterData?.subjects || []).filter(s =>
+        newLang === 'all' || (s.language || '').toLowerCase().trim() === newLang.toLowerCase().trim()
+      );
+      if (!valid.some(s => (s.id || '').toLowerCase() === filterSubject.toLowerCase())) {
+        setFilterSubject('all');
+      }
+    }
+  };
+
   const handleCopyLink = (item) => {
     if (!item.meet_url) return;
     navigator.clipboard.writeText(item.meet_url);
@@ -244,8 +298,8 @@ export function LiveClassesPage({
             <button
               type="button"
               className="live-btn-back"
-              onClick={onBackToLibrary || onGoHome}
-              title="Back"
+              onClick={onGoHome || onBackToLibrary}
+              title="Back to Home"
             >
               <ArrowLeft size={18} />
             </button>
@@ -262,9 +316,9 @@ export function LiveClassesPage({
 
           <div className="live-header-nav-actions">
             {onBackToLibrary && (
-              <button className="live-header-btn" onClick={onBackToLibrary} title="Read Study Notes">
+              <button className="live-header-btn" onClick={onBackToLibrary} title="Notes">
                 <BookOpen size={16} />
-                <span>Read Notes</span>
+                <span>Notes</span>
               </button>
             )}
             {onOpenVideos && (
@@ -317,11 +371,7 @@ export function LiveClassesPage({
                 <div className="live-hero-details-row">
                   <div className="detail-item">
                     <Calendar size={16} className="detail-icon" />
-                    <span>
-                      {nextClassDate
-                        ? nextClassDate.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
-                        : nextClass.day_of_week}
-                    </span>
+                    <span>{formatCardDate(nextClass, nextClassDate)}</span>
                   </div>
                   <div className="detail-item">
                     <Clock size={16} className="detail-icon" />
@@ -473,7 +523,7 @@ export function LiveClassesPage({
               <select
                 className="form-select live-filter-select"
                 value={filterLang}
-                onChange={(e) => setFilterLang(e.target.value)}
+                onChange={(e) => handleFilterLangChange(e.target.value)}
               >
                 <option value="all">All Languages</option>
                 {(masterData.languages || []).map(l => (
@@ -487,7 +537,7 @@ export function LiveClassesPage({
                 onChange={(e) => setFilterSubject(e.target.value)}
               >
                 <option value="all">All Subjects</option>
-                {(masterData.subjects || []).map(s => (
+                {availableFilterSubjects.map(s => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
@@ -516,9 +566,6 @@ export function LiveClassesPage({
                         <span className="card-badge lang">{item.language?.toUpperCase()}</span>
                         <span className="card-badge sub">{item.subject?.toUpperCase()}</span>
                         {item.batch && <span className="card-badge batch">Batch {item.batch}</span>}
-                        <span className={`card-badge platform ${isYouTube ? 'youtube' : 'meet'}`}>
-                          {isYouTube ? 'YouTube Live' : 'Google Meet'}
-                        </span>
                       </div>
 
                       {/* Status Badges */}
@@ -534,11 +581,7 @@ export function LiveClassesPage({
                         </span>
                       ) : isItemNext && isLiveNow ? (
                         <span className="card-live-now-badge">🔴 LIVE NOW</span>
-                      ) : (
-                        <span className="card-schedule-badge">
-                          {item.day_of_week || 'Scheduled'}
-                        </span>
-                      )}
+                      ) : null}
                     </div>
 
                     <h3 className="card-class-title">{item.title}</h3>
@@ -564,13 +607,7 @@ export function LiveClassesPage({
                     <div className="card-meta-list">
                       <div className="card-meta-item">
                         <Calendar size={15} />
-                        <span>
-                          {item.date ? item.date : (
-                            occ 
-                              ? `${item.day_of_week} (${occ.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})` 
-                              : item.day_of_week
-                          )}
-                        </span>
+                        <span>{formatCardDate(item, occ)}</span>
                       </div>
                       <div className="card-meta-item">
                         <Clock size={15} />

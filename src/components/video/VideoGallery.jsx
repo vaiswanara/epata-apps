@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Home, Search, BookOpen, FileDown, 
-  Play, Sparkles, X, CheckCircle,
+  Play, Sparkles, X, CheckCircle, Video,
   Globe, GraduationCap, Calendar, SlidersHorizontal, Check, FileText, ExternalLink 
 } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { pdfService } from '../../services/pdfService';
 import { videoProgressService } from '../../services/videoProgressService';
+import { isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
 
 /**
  * Extract YouTube Video ID and Thumbnail URLs
@@ -208,7 +209,8 @@ export function VideoGallery({
   onPlayVideo,
   onOpenChapter,
   onBackToLibrary,
-  onGoHome
+  onGoHome,
+  onOpenLive
 }) {
   const [selectedLanguage, setSelectedLanguage] = useState(() => {
     try { return localStorage.getItem('epata_pref_lang') || ''; } catch { return ''; }
@@ -288,7 +290,7 @@ export function VideoGallery({
     if (masterData?.subjects && masterData.subjects.length > 0) {
       masterData.subjects
         .filter(s => (s.status || 'active').toLowerCase() !== 'inactive')
-        .filter(s => !s.language || s.language.toLowerCase() === 'all' || s.language.toLowerCase() === selectedLanguage.toLowerCase())
+        .filter(s => isLanguageMatch(s.language, selectedLanguage))
         .forEach(s => set.add((s.id || s.name || '').trim().toLowerCase()));
     }
     videoChapters
@@ -324,10 +326,10 @@ export function VideoGallery({
       masterData.batches
         .filter(b => (b.status || 'active').toLowerCase() !== 'inactive')
         .forEach(b => {
-          const bLang = (b.language || '').trim().toLowerCase();
-          const bSub = (b.subject || '').trim().toLowerCase();
-          const langMatch = !bLang || bLang === 'all' || bLang === curLang;
-          const subMatch = !bSub || bSub === 'all' || bSub === curSub;
+          const bLang = b.language || '';
+          const bSub = b.subject || '';
+          const langMatch = isLanguageMatch(bLang, curLang);
+          const subMatch = isSubjectMatch(bSub, curSub);
 
           const isUsedInChapters = videoChapters.some(c => 
             (c.language || c.lang || '').trim().toLowerCase() === curLang &&
@@ -335,7 +337,7 @@ export function VideoGallery({
             (c.batch || '').trim().toLowerCase() === (b.name || b.id || '').trim().toLowerCase()
           );
 
-          if ((bSub && bSub !== 'all' && subMatch && langMatch) || isUsedInChapters) {
+          if ((subMatch && langMatch) || isUsedInChapters) {
             set.add((b.name || b.id || '').trim());
           }
         });
@@ -445,21 +447,35 @@ export function VideoGallery({
             type="button" 
             className="video-nav-btn secondary" 
             onClick={onGoHome}
-            title="Go to Home"
+            title="Home"
           >
             <Home size={15} />
             <span>Home</span>
           </button>
 
-          <button 
-            type="button" 
-            className="video-nav-btn" 
-            onClick={onBackToLibrary}
-            title="Back to Study Library"
-          >
-            <BookOpen size={15} />
-            <span>Study Library</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            {onOpenLive && (
+              <button 
+                type="button" 
+                className="video-nav-btn secondary" 
+                onClick={onOpenLive}
+                title="Live Classes on Google Meet"
+              >
+                <Video size={15} />
+                <span>Live</span>
+              </button>
+            )}
+
+            <button 
+              type="button" 
+              className="video-nav-btn" 
+              onClick={onBackToLibrary}
+              title="Notes"
+            >
+              <BookOpen size={15} />
+              <span>Notes</span>
+            </button>
+          </div>
         </div>
 
         {/* Header Branding */}
