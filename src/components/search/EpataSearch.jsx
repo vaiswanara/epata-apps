@@ -270,12 +270,15 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
   const [allTranscripts, setAllTranscripts] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Active Selected Chapter filter
+  // Active Selected Chapter filter: Defaults to empty string (blank) to avoid loading all 268 files on mount
   const [selectedChapter, setSelectedChapter] = useState(() => {
     try {
-      return initialChapter?.chapter || new URLSearchParams(window.location.search).get('chapter') || 'all';
+      const urlChap = new URLSearchParams(window.location.search).get('chapter');
+      if (initialChapter?.chapter) return initialChapter.chapter;
+      if (urlChap && urlChap !== 'all') return urlChap;
+      return '';
     } catch {
-      return initialChapter?.chapter || 'all';
+      return initialChapter?.chapter || '';
     }
   });
 
@@ -352,17 +355,17 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
 
   // Reactive resolution of the currently active video object
   const activeVideo = useMemo(() => {
-    if (currentVideoId) {
-      const v = videos.find(x => (x.id || '').toLowerCase() === currentVideoId.toLowerCase()) ||
-                candidateVideos.find(x => (x.id || '').toLowerCase() === currentVideoId.toLowerCase());
-      if (v) return v;
-    }
     if (selectedChapter && selectedChapter !== 'all') {
-      const v = videos.find(x => (x.chapter || '').toLowerCase() === selectedChapter.toLowerCase()) ||
-                candidateVideos.find(x => (x.chapter || '').toLowerCase() === selectedChapter.toLowerCase());
+      const v = (videos || []).find(x => (x.chapter || '').toLowerCase() === selectedChapter.toLowerCase()) ||
+                (candidateVideos || []).find(x => (x.chapter || '').toLowerCase() === selectedChapter.toLowerCase());
       if (v) return v;
     }
-    return videos[0] || candidateVideos[0] || null;
+    if (currentVideoId && currentVideoId !== 'all') {
+      const v = (videos || []).find(x => (x.id || '').toLowerCase() === currentVideoId.toLowerCase()) ||
+                (candidateVideos || []).find(x => (x.id || '').toLowerCase() === currentVideoId.toLowerCase());
+      if (v) return v;
+    }
+    return null;
   }, [currentVideoId, selectedChapter, videos, candidateVideos]);
 
   // Helper to reliably get segments for any video ID regardless of casing
@@ -375,114 +378,151 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     return [];
   }, [transcriptsMap]);
 
-  // Load transcripts for all candidate videos
+  // 1. Initialize video metadata list only (0 network requests, instantaneous!)
   useEffect(() => {
     let isMounted = true;
 
-    async function loadData() {
-      try {
-        setLoading(true);
-        let vList = candidateVideos;
-
-        // Fallback to static videos.json if chapters haven't loaded yet or are empty
-        if (vList.length === 0) {
-          try {
-            const res = await fetch('./videos.json');
-            if (res.ok) {
-              const staticList = await res.json();
-              if (Array.isArray(staticList)) {
-                vList = staticList.map(v => ({
-                  ...v,
-                  language: (v.language || 'kannada').toLowerCase(),
-                  subject: (v.subject || 'all').toLowerCase(),
-                  batch: (v.batch || 'all').toLowerCase(),
-                  chapter: v.chapter || v.id
-                }));
-              }
+    async function initVideos() {
+      let vList = candidateVideos;
+      if (vList.length === 0) {
+        try {
+          const res = await fetch('./videos.json');
+          if (res.ok) {
+            const staticList = await res.json();
+            if (Array.isArray(staticList)) {
+              vList = staticList.map(v => ({
+                ...v,
+                language: (v.language || 'kannada').toLowerCase(),
+                subject: (v.subject || 'all').toLowerCase(),
+                batch: (v.batch || 'all').toLowerCase(),
+                chapter: v.chapter || v.id
+              }));
             }
-          } catch (e) {
-            console.warn('Fallback videos.json fetch:', e);
           }
+        } catch (e) {
+          console.warn('Fallback videos.json fetch:', e);
         }
-
-        const map = new Map();
-        const all = [];
-
-        for (const v of vList) {
-          const tUrl = v.transcript;
-          if (!tUrl) continue;
-
-          try {
-            let fetchUrl = tUrl.trim();
-            if (!fetchUrl.startsWith('http://') && !fetchUrl.startsWith('https://')) {
-              if (fetchUrl.startsWith('./')) {
-                // leave as is
-              } else if (fetchUrl.startsWith('/')) {
-                fetchUrl = '.' + fetchUrl;
-              } else {
-                fetchUrl = './' + fetchUrl;
-              }
-            }
-
-            let tData = transcriptCacheRef.current.get(fetchUrl);
-            if (!tData) {
-              const tRes = await fetch(fetchUrl);
-              if (!tRes.ok) continue;
-              tData = await tRes.json();
-              transcriptCacheRef.current.set(fetchUrl, tData);
-            }
-
-            const segments = [];
-            if (tData && Array.isArray(tData.events)) {
-              for (const ev of tData.events) {
-                if (!ev || !Array.isArray(ev.segs) || ev.segs.length === 0) continue;
-                let raw = "";
-                for (const s of ev.segs) {
-                  if (s && typeof s.utf8 === "string") raw += s.utf8;
-                }
-                const clean = (raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
-                if (!clean) continue;
-                segments.push({
-                  videoId: v.id,
-                  videoTitle: v.title || v.id,
-                  youtubeId: v.youtubeId,
-                  language: v.language || "kannada",
-                  subject: v.subject || "all",
-                  batch: v.batch || "all",
-                  chapter: v.chapter || v.id,
-                  startMs: Math.max(0, Math.floor(Number(ev.tStartMs) || 0)),
-                  durationMs: Math.max(0, Math.floor(Number(ev.dDurationMs) || 0)),
-                  text: clean,
-                  _normText: clean.toLocaleLowerCase(),
-                  _cleanText: cleanPunctuation(clean)
-                });
-              }
-            }
-
-            segments.sort((a, b) => a.startMs - b.startMs);
-            segments.forEach((s, idx) => { s._indexInVideo = idx; });
-            map.set(v.id, segments);
-            all.push(...segments);
-          } catch (err) {
-            console.warn("Transcript load error for", v.id, err);
-          }
-        }
-
-        if (isMounted) {
-          setVideos(vList);
-          setTranscriptsMap(map);
-          setAllTranscripts(all);
-          setLoading(false);
-        }
-      } catch (err) {
-        console.error("Data load failed", err);
-        if (isMounted) setLoading(false);
+      }
+      if (isMounted) {
+        setVideos(vList);
+        setLoading(false);
       }
     }
 
-    loadData();
+    initVideos();
     return () => { isMounted = false; };
   }, [candidateVideos]);
+
+  // 2. Load single chapter transcript on-demand strictly when selectedChapter is chosen
+  useEffect(() => {
+    const cleanChapter = (selectedChapter || '').trim();
+    if (!cleanChapter || cleanChapter === 'all') {
+      setAllTranscripts([]);
+      setLoading(false);
+      return;
+    }
+
+    const targetVideo = (candidateVideos || []).find(v => (v.chapter || '').toLowerCase() === cleanChapter.toLowerCase()) ||
+                        (videos || []).find(v => (v.chapter || '').toLowerCase() === cleanChapter.toLowerCase());
+
+    if (!targetVideo) {
+      setLoading(false);
+      return;
+    }
+
+    const tUrl = (targetVideo.transcript || '').trim();
+    if (!tUrl) {
+      setAllTranscripts([]);
+      setLoading(false);
+      return;
+    }
+
+    let fetchUrl = tUrl;
+    if (!fetchUrl.startsWith('http://') && !fetchUrl.startsWith('https://')) {
+      if (fetchUrl.startsWith('./')) {
+        // ok
+      } else if (fetchUrl.startsWith('/')) {
+        fetchUrl = '.' + fetchUrl;
+      } else {
+        fetchUrl = './' + fetchUrl;
+      }
+    }
+
+    // If already cached in memory, load in 0ms!
+    if (transcriptCacheRef.current.has(fetchUrl)) {
+      const cached = transcriptCacheRef.current.get(fetchUrl);
+      setTranscriptsMap(prev => {
+        const next = new Map(prev);
+        next.set(targetVideo.id, cached);
+        return next;
+      });
+      setAllTranscripts(cached);
+      setLoading(false);
+      return;
+    }
+
+    let isMounted = true;
+    setLoading(true);
+
+    fetch(fetchUrl)
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then(tData => {
+        if (!isMounted) return;
+        const segments = [];
+        if (tData && Array.isArray(tData.events)) {
+          for (const ev of tData.events) {
+            if (!ev || !Array.isArray(ev.segs) || ev.segs.length === 0) continue;
+            let raw = "";
+            for (const s of ev.segs) {
+              if (s && typeof s.utf8 === "string") raw += s.utf8;
+            }
+            const clean = (raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+            if (!clean) continue;
+            segments.push({
+              videoId: targetVideo.id,
+              videoTitle: targetVideo.title || targetVideo.id,
+              youtubeId: targetVideo.youtubeId,
+              language: targetVideo.language || "kannada",
+              subject: targetVideo.subject || "all",
+              batch: targetVideo.batch || "all",
+              chapter: targetVideo.chapter || targetVideo.id,
+              startMs: Math.max(0, Math.floor(Number(ev.tStartMs) || 0)),
+              durationMs: Math.max(0, Math.floor(Number(ev.dDurationMs) || 0)),
+              text: clean,
+              _normText: clean.toLocaleLowerCase(),
+              _cleanText: cleanPunctuation(clean)
+            });
+          }
+        }
+        segments.sort((a, b) => a.startMs - b.startMs);
+        segments.forEach((s, idx) => { s._indexInVideo = idx; });
+
+        // Save in memory cache
+        transcriptCacheRef.current.set(fetchUrl, segments);
+
+        setTranscriptsMap(prev => {
+          const next = new Map(prev);
+          next.set(targetVideo.id, segments);
+          return next;
+        });
+        setAllTranscripts(segments);
+        setLoading(false);
+      })
+      .catch(err => {
+        console.warn(`Error loading transcript for chapter [${cleanChapter}]:`, err);
+        if (isMounted) {
+          setAllTranscripts([]);
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedChapter, candidateVideos, videos]);
 
   // Synchronize state whenever initialChapter prop changes
   useEffect(() => {
@@ -770,18 +810,21 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     setSelectedLanguage(lang);
     setSelectedSubject('all');
     setSelectedBatch('all');
-    setSelectedChapter('all');
+    setSelectedChapter('');
+    setCurrentVideoId(null);
   };
 
   const handleSubjectChange = (subj) => {
     setSelectedSubject(subj);
     setSelectedBatch('all');
-    setSelectedChapter('all');
+    setSelectedChapter('');
+    setCurrentVideoId(null);
   };
 
   const handleBatchChange = (batch) => {
     setSelectedBatch(batch);
-    setSelectedChapter('all');
+    setSelectedChapter('');
+    setCurrentVideoId(null);
   };
 
   // Available chapters for the selected batch (filtered by language, subject, batch)
@@ -802,26 +845,30 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
   }, [videos, candidateVideos, selectedLanguage, selectedSubject, selectedBatch]);
 
   const handleChapterSelect = (chapCode) => {
-    if (!chapCode || chapCode === 'all') {
-      setSelectedChapter('all');
+    const cleanCode = (chapCode || '').trim();
+    if (!cleanCode || cleanCode === 'all') {
+      setSelectedChapter('');
+      setCurrentVideoId(null);
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('chapter');
         window.history.pushState({}, '', url.toString());
       } catch {}
     } else {
-      setSelectedChapter(chapCode);
-      setCurrentVideoId(chapCode);
+      setSelectedChapter(cleanCode);
+      setCurrentVideoId(cleanCode);
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set('chapter', chapCode);
+        url.searchParams.set('chapter', cleanCode);
         window.history.pushState({}, '', url.toString());
       } catch {}
-      const match = batchChapters.find(c => (c.chapter || '').toLowerCase() === chapCode.toLowerCase());
+      const match = (candidateVideos || []).find(c => (c.chapter || '').toLowerCase() === cleanCode.toLowerCase()) ||
+                    (videos || []).find(v => (v.chapter || '').toLowerCase() === cleanCode.toLowerCase());
       if (match) {
         if (match.language && selectedLanguage === 'all') setSelectedLanguage(match.language.toLowerCase());
         if (match.subject && selectedSubject === 'all') setSelectedSubject(match.subject.toLowerCase());
         if (match.batch && selectedBatch === 'all') setSelectedBatch(match.batch.toLowerCase());
+        setNowPlayingText(`Loaded: [${match.chapter}] ${match.title}`);
       }
     }
   };
@@ -851,9 +898,9 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     return resolveBilingualQuery(query.trim());
   }, [query]);
 
-  // Search Results Calculation
+  // Search Results Calculation (Strictly for the currently selected chapter)
   const searchResults = useMemo(() => {
-    if (!query.trim()) return [];
+    if (!selectedChapter || !query.trim()) return [];
     const { knQuery, teQuery } = bilingualQuery;
     const normKnQ = normalize(knQuery);
     const cleanKnQ = cleanPunctuation(knQuery);
@@ -862,7 +909,6 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
 
     if (searchMode === "exact") {
       return allTranscripts.filter(e => {
-        if (!filteredVideoIds.has(e.videoId)) return false;
         const isTe = (e.language === "telugu");
         const normQ = isTe ? normTeQ : normKnQ;
         const cleanQ = isTe ? cleanTeQ : cleanKnQ;
@@ -875,7 +921,6 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     // Intelligent Search with Scoring
     const scored = [];
     for (const e of allTranscripts) {
-      if (!filteredVideoIds.has(e.videoId)) continue;
       const isTe = (e.language === "telugu");
       const cleanQ = isTe ? cleanTeQ : cleanKnQ;
       const targetTokens = cleanQ.split(/\s+/).filter(Boolean);
@@ -895,7 +940,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
 
     scored.sort((a, b) => (b._score || 0) - (a._score || 0));
     return scored;
-  }, [query, searchMode, bilingualQuery, allTranscripts, filteredVideoIds]);
+  }, [query, searchMode, bilingualQuery, allTranscripts, selectedChapter]);
 
   // Current Video Transcripts for Follow-Along (Always linked to activeVideo)
   const currentVideoSegments = useMemo(() => {
@@ -916,12 +961,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
   };
 
   const handleClearChapterFilter = () => {
-    setSelectedChapter('all');
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('chapter');
-      window.history.pushState({}, '', url.toString());
-    } catch {}
+    handleChapterSelect('');
   };
 
   return (
@@ -1133,11 +1173,11 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
             <span className="search-chapter-select-label">Lecture:</span>
             <select
               className="search-chapter-select"
-              value={selectedChapter || 'all'}
+              value={selectedChapter || ''}
               onChange={(e) => handleChapterSelect(e.target.value)}
-              aria-label="Filter by chapter"
+              aria-label="Select a lecture"
             >
-              <option value="all">ALL Lectures {selectedBatch !== 'all' ? `(${getBatchName(selectedBatch)})` : ''}</option>
+              <option value="">— Select a Lecture / అధ్యాయాన్ని ఎంచుకోండి —</option>
               {batchChapters.map(c => (
                 <option key={c.id || c.chapter} value={c.chapter}>
                   [{c.chapter}] {c.title}
@@ -1147,24 +1187,24 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
           </div>
         </div>
 
-        {/* Scoped Chapter Filter Banner if navigated directly from a Chapter Card or Dropdown */}
-        {selectedChapter !== 'all' && (
+        {/* Scoped Chapter Filter Banner when a lecture is active */}
+        {Boolean(selectedChapter) && (
           <div className="scoped-chapter-banner">
             <div className="scoped-chapter-info">
               <Radio size={15} style={{ flexShrink: 0 }} />
               <span className="scoped-chapter-title">
-                <strong>{selectedChapter}</strong> {activeVideo?.title ? `(${activeVideo.title})` : ''}
+                Active Lecture: <strong>{selectedChapter}</strong> {activeVideo?.title ? `(${activeVideo.title})` : ''}
               </span>
             </div>
             <button
               type="button"
               className="scoped-clear-btn"
               onClick={handleClearChapterFilter}
-              title="Search across all lectures"
-              aria-label="Search all lectures"
+              title="Change or Clear Lecture"
+              aria-label="Change or Clear Lecture"
             >
               <X size={14} />
-              <span className="scoped-clear-text">Search All Lectures</span>
+              <span className="scoped-clear-text">Change Lecture</span>
             </button>
           </div>
         )}
@@ -1176,7 +1216,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
             <input
               type="text"
               className="transcript-search-input"
-              placeholder={selectedChapter !== 'all' ? `Search inside lecture ${selectedChapter}... (e.g. roga, karma)` : "Search lecture transcripts... (e.g. roga, yoga, karma, santhana)"}
+              placeholder={selectedChapter ? `Search inside lecture ${selectedChapter}... (e.g. roga, karma, yoga)` : "Select a lecture from the dropdown above to search..."}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               autoFocus
@@ -1215,34 +1255,49 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
               <div className="results-status-title">
                 <BookOpen size={16} />
                 <span>
-                  {query.trim()
-                    ? `Search Results for "${query}"`
-                    : "Lecture Search Results"}
+                  {!selectedChapter
+                    ? "Lecture Transcript Search"
+                    : query.trim()
+                    ? `Search Results in [${selectedChapter}] for "${query}"`
+                    : `Lecture [${selectedChapter}] Speech Transcript`}
                 </span>
               </div>
               <span className="results-count-chip">
-                {query.trim()
+                {!selectedChapter
+                  ? `${batchChapters.length} Lectures Available`
+                  : query.trim()
                   ? `${searchResults.length} ${searchResults.length === 1 ? 'Match' : 'Matches'}`
-                  : `${filteredVideos.length} Lectures Available`}
+                  : `${allTranscripts.length} Sentences`}
               </span>
             </div>
 
             {loading ? (
               <div className="search-empty-box">
                 <div className="spinner" style={{ width: 32, height: 32, margin: '0 auto' }} />
-                <h3>Loading Lecture Transcripts...</h3>
-                <p>Synchronizing video audio tracks and index data.</p>
+                <h3>Loading Chapter Transcript...</h3>
+                <p>Fetching synchronized speech data for lecture <strong>{selectedChapter}</strong>.</p>
+              </div>
+            ) : !selectedChapter ? (
+              <div className="search-empty-box">
+                <div className="search-empty-icon-wrap" style={{ background: 'rgba(2, 132, 199, 0.15)', color: '#38bdf8' }}>
+                  <BookOpen size={28} />
+                </div>
+                <h3>Select a Lecture to Begin / అధ్యాయాన్ని ఎంచుకోండి</h3>
+                <p>
+                  దయచేసి మాట్లాడిన ఉపన్యాసాల శోధనకు పై <strong>Lecture</strong> డ్రాప్‌డౌన్ నుండి ఒక అధ్యాయాన్ని ఎంచుకోండి.
+                </p>
+                <p style={{ fontSize: '0.85rem', color: '#94a3b8', marginTop: '0.5rem' }}>
+                  Please select a chapter from the dropdown above to search. Each lecture loads on-demand for instant performance.
+                </p>
               </div>
             ) : !query.trim() ? (
               <div className="search-empty-box">
                 <div className="search-empty-icon-wrap">
                   <Search size={28} />
                 </div>
-                <h3>Search Spoken Lecture Transcripts</h3>
+                <h3>Search Spoken Words in [{selectedChapter}]</h3>
                 <p>
-                  {selectedChapter !== 'all'
-                    ? `Type any keyword or concept above to search inside lecture ${selectedChapter}.`
-                    : "Type any keyword or concept above (e.g. roga, karma, santhana, sidhanta). Both English phonetics and native scripts are supported."}
+                  Type any keyword or concept above to search inside lecture <strong>{selectedChapter}</strong> (e.g. roga, karma, yoga, sidhanta).
                 </p>
               </div>
             ) : searchResults.length === 0 ? (
@@ -1250,8 +1305,8 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                 <div className="search-empty-icon-wrap">
                   <X size={28} />
                 </div>
-                <h3>No Matches Found</h3>
-                <p>No spoken sentences matched "<strong>{query}</strong>" in the selected categories. Try different keywords or click "Search All Lectures".</p>
+                <h3>No Matches Found in [{selectedChapter}]</h3>
+                <p>No spoken sentences matched "<strong>{query}</strong>" in lecture {selectedChapter}. Try different keywords or select another lecture.</p>
               </div>
             ) : (
               <div className="results-card-list">
@@ -1296,42 +1351,78 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
 
           {/* Right Column: YouTube Player & Synchronized Follow-Along */}
           <div id="epata-live-player-section" className="search-player-panel">
-            {/* Embedded 16:9 YouTube Player */}
-            <div className="player-embed-card">
-              <div className="player-aspect-frame">
-                <div id={playerSlotId.current} />
-              </div>
-            </div>
-
-            {/* Now Speaking Real-time Karaoke Banner */}
-            <div className="now-speaking-card">
-              <div className="now-speaking-header">
-                <div className="now-speaking-title">
-                  <span className={`live-pulse-indicator ${isPlaying ? 'active' : ''}`} />
-                  <span>Now Speaking:</span>
+            {!selectedChapter || !activeVideo ? (
+              <div className="player-embed-card" style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minHeight: 380,
+                textAlign: 'center',
+                padding: '2.5rem 1.5rem',
+                background: 'linear-gradient(135deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)',
+                border: '1px dashed rgba(255,255,255,0.15)',
+                borderRadius: '1rem'
+              }}>
+                <div style={{
+                  width: 64,
+                  height: 64,
+                  borderRadius: '1.25rem',
+                  background: 'rgba(2, 132, 199, 0.12)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: '1rem',
+                  color: '#38bdf8'
+                }}>
+                  <Tv size={32} />
                 </div>
+                <h4 style={{ color: '#ffffff', marginBottom: '0.5rem', fontSize: '1.1rem', fontWeight: 700 }}>
+                  Lecture Video & Live Karaoke
+                </h4>
+                <p style={{ color: '#94a3b8', fontSize: '0.88rem', maxWidth: 340, lineHeight: 1.5 }}>
+                  Please select any lecture from the dropdown above to begin video playback and synchronized karaoke speech follow-along.
+                </p>
               </div>
-              <p className="now-speaking-sentence">
-                {nowPlayingText}
-              </p>
-            </div>
+            ) : (
+              <>
+                {/* Embedded 16:9 YouTube Player */}
+                <div className="player-embed-card">
+                  <div className="player-aspect-frame">
+                    <div id={playerSlotId.current} />
+                  </div>
+                </div>
 
-            {/* Lecture Video Selector */}
-            <div className="lecture-picker-row">
-              <Tv size={16} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
-              <select
-                className="lecture-picker-select"
-                value={activeVideo?.id || ""}
-                onChange={(e) => handleSelectVideo(e.target.value)}
-                aria-label="Select Lecture"
-              >
-                {(videos.length > 0 ? videos : candidateVideos).map(v => (
-                  <option key={v.id} value={v.id}>
-                    [{v.chapter}] {v.title} ({capitalize(v.language)} • {v.batch})
-                  </option>
-                ))}
-              </select>
-            </div>
+                {/* Now Speaking Real-time Karaoke Banner */}
+                <div className="now-speaking-card">
+                  <div className="now-speaking-header">
+                    <div className="now-speaking-title">
+                      <span className={`live-pulse-indicator ${isPlaying ? 'active' : ''}`} />
+                      <span>Now Speaking:</span>
+                    </div>
+                  </div>
+                  <p className="now-speaking-sentence">
+                    {nowPlayingText}
+                  </p>
+                </div>
+
+                {/* Lecture Video Selector */}
+                <div className="lecture-picker-row">
+                  <Tv size={16} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
+                  <select
+                    className="lecture-picker-select"
+                    value={selectedChapter || ""}
+                    onChange={(e) => handleChapterSelect(e.target.value)}
+                    aria-label="Select Lecture"
+                  >
+                    <option value="">— Select a Lecture —</option>
+                    {batchChapters.map(v => (
+                      <option key={v.id || v.chapter} value={v.chapter}>
+                        [{v.chapter}] {v.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
             {/* Synchronized Follow-Along Transcript Card */}
             <div className="live-reader-card">
@@ -1389,6 +1480,8 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                 )}
               </div>
             </div>
+              </>
+            )}
           </div>
         </div>
       </div>
