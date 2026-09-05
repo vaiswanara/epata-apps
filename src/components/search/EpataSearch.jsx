@@ -1373,18 +1373,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                   </div>
                 </div>
 
-                {/* Now Speaking Real-time Karaoke Banner */}
-                <div className="now-speaking-card">
-                  <div className="now-speaking-header">
-                    <div className="now-speaking-title">
-                      <span className={`live-pulse-indicator ${isPlaying ? 'active' : ''}`} />
-                      <span>Now Speaking:</span>
-                    </div>
-                  </div>
-                  <p className="now-speaking-sentence">
-                    {nowPlayingText}
-                  </p>
-                </div>
+                
 
                 
 
