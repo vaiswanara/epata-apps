@@ -1177,7 +1177,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
               onChange={(e) => handleChapterSelect(e.target.value)}
               aria-label="Select a lecture"
             >
-              <option value="">— Select a Lecture / అధ్యాయాన్ని ఎంచుకోండి —</option>
+              <option value="">— Select a Lecture —</option>
               {batchChapters.map(c => (
                 <option key={c.id || c.chapter} value={c.chapter}>
                   [{c.chapter}] {c.title}
@@ -1282,12 +1282,12 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                 <div className="search-empty-icon-wrap" style={{ background: 'rgba(2, 132, 199, 0.15)', color: '#38bdf8' }}>
                   <BookOpen size={28} />
                 </div>
-                <h3>Select a Lecture to Begin / అధ్యాయాన్ని ఎంచుకోండి</h3>
+                <h3>Select a Lecture to Begin</h3>
                 <p>
-                  దయచేసి మాట్లాడిన ఉపన్యాసాల శోధనకు పై <strong>Lecture</strong> డ్రాప్‌డౌన్ నుండి ఒక అధ్యాయాన్ని ఎంచుకోండి.
+                  Please select a lecture from the <strong>Lecture</strong> dropdown above to search its spoken transcript.
                 </p>
                 <p style={{ fontSize: '0.85rem', color: '#94a3b8', marginTop: '0.5rem' }}>
-                  Please select a chapter from the dropdown above to search. Each lecture loads on-demand for instant performance.
+                  Each lecture loads independently on-demand for instant, lightweight performance.
                 </p>
               </div>
             ) : !query.trim() ? (
