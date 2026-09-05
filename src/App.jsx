@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { HomePage } from './components/home/HomePage';
 import { StudyLibrary } from './components/library/StudyLibrary';
 import { DocxReader } from './components/reader/DocxReader';
@@ -10,6 +10,9 @@ import { AdminDashboard } from './components/admin/AdminDashboard';
 import { ErrorPage } from './components/common/ErrorPage';
 import { DonatePage } from './components/donate/DonatePage';
 import { LiveClassesPage } from './components/live/LiveClassesPage';
+import { FaqPage } from './components/faq/FaqPage';
+import { EpataSearch } from './components/search/EpataSearch';
+import { SidebarDrawer } from './components/common/SidebarDrawer';
 import { api } from './services/api';
 import { docxService } from './services/docxService';
 
@@ -25,8 +28,10 @@ export default function App() {
       ) {
         return 'admin';
       }
+      if (params.get('view') === 'search' || params.has('search')) return 'search';
       if (params.get('view') === 'videos') return 'videos';
       if (params.get('view') === 'live' || params.has('live')) return 'live';
+      if (params.get('view') === 'faq' || params.has('faq') || params.get('view') === 'faqs') return 'faq';
       if (params.get('view') === 'library') return 'library';
     } catch {}
     return 'home';
@@ -52,6 +57,13 @@ export default function App() {
     } catch {}
     return [];
   });
+  const [faqs, setFaqs] = useState(() => {
+    try {
+      const f = localStorage.getItem('epata_cache_faqs');
+      if (f) return JSON.parse(f);
+    } catch {}
+    return [];
+  });
   const [loadingChapters, setLoadingChapters] = useState(() => {
     try {
       return !localStorage.getItem('epata_cache_chapters');
@@ -64,8 +76,54 @@ export default function App() {
   const [activeDoc, setActiveDoc] = useState(null);
   const [activeChapterMeta, setActiveChapterMeta] = useState(null);
   const [activeVideoChapter, setActiveVideoChapter] = useState(null);
+  const [activeClipModal, setActiveClipModal] = useState(null);
+  const [activeSearchChapter, setActiveSearchChapter] = useState(null);
+  const searchCount = useMemo(() => {
+    return (chapters || []).filter(c => Boolean((c.transcript_url || '').trim())).length;
+  }, [chapters]);
   const [readerLoading, setReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState('');
+  const [returnViewAfterReader, setReturnViewAfterReader] = useState('library');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const startupProcessedRef = useRef(false);
+  const currentViewRef = useRef(view);
+
+  useEffect(() => {
+    currentViewRef.current = view;
+  }, [view]);
+
+  const handleOpenSidebar = useCallback(() => setIsSidebarOpen(true), []);
+  const handleCloseSidebar = useCallback(() => setIsSidebarOpen(false), []);
+
+  const handleNavigateFromSidebar = useCallback((targetView) => {
+    setIsSidebarOpen(false);
+    if (targetView === 'home') {
+      setView('home');
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('view');
+        url.searchParams.delete('chapter');
+        url.searchParams.delete('lang');
+        url.searchParams.delete('subject');
+        url.searchParams.delete('batch');
+        window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
+        document.title = 'e-PATA Study Reader';
+      } catch {}
+    } else {
+      setView(targetView);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('view', targetView);
+        url.searchParams.delete('chapter');
+        window.history.pushState({}, '', url.toString());
+        if (targetView === 'faq') document.title = 'e-PATA Study Reader • FAQs';
+        else if (targetView === 'videos') document.title = 'e-PATA Study Reader • Videos';
+        else if (targetView === 'live') document.title = 'e-PATA Study Reader • Live Classes';
+        else if (targetView === 'donate') document.title = 'e-PATA Study Reader • Voluntary Support';
+        else document.title = 'e-PATA Study Reader';
+      } catch {}
+    }
+  }, []);
 
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
@@ -117,19 +175,22 @@ export default function App() {
   const refreshAllData = useCallback(async () => {
     setChaptersError('');
     try {
-      const [chaptersData, masterRes, liveRes] = await Promise.all([
+      const [chaptersData, masterRes, liveRes, faqsRes] = await Promise.all([
         api.getChapters(),
         api.getMasterData(),
-        api.getLiveClasses().catch(() => [])
+        api.getLiveClasses().catch(() => []),
+        api.getFaqs().catch(() => [])
       ]);
       setChapters(chaptersData);
       setMasterData(masterRes);
       setLiveClasses(liveRes);
+      setFaqs(faqsRes);
 
       try {
         localStorage.setItem('epata_cache_chapters', JSON.stringify(chaptersData));
         localStorage.setItem('epata_cache_master', JSON.stringify(masterRes));
         localStorage.setItem('epata_cache_live', JSON.stringify(liveRes));
+        localStorage.setItem('epata_cache_faqs', JSON.stringify(faqsRes));
       } catch {}
     } catch (err) {
       setChaptersError(err.message || 'Failed to load chapter registry.');
@@ -169,16 +230,19 @@ export default function App() {
   }, [loadingChapters]);
 
   // Load a document into the reader
-  const openDocument = useCallback(async (docData, meta = null) => {
+  const openDocument = useCallback(async (docData, meta = null, returnView = null) => {
     setActiveDoc(docData);
     setActiveChapterMeta(meta);
+    const origin = returnView || (currentViewRef.current !== 'reader' ? currentViewRef.current : 'library');
+    setReturnViewAfterReader(origin);
     setView('reader');
 
     if (meta?.chapter) {
       const url = new URL(window.location.href);
-      url.searchParams.set('lang', meta.language);
-      url.searchParams.set('subject', meta.subject);
-      url.searchParams.set('batch', meta.batch);
+      url.searchParams.set('view', 'reader');
+      url.searchParams.set('lang', meta.language || 'all');
+      url.searchParams.set('subject', meta.subject || 'all');
+      url.searchParams.set('batch', meta.batch || 'all');
       url.searchParams.set('chapter', meta.chapter);
       window.history.pushState({}, '', url.toString());
       document.title = `${meta.chapter}: ${meta.title || ''} - e-PATA Study Reader`;
@@ -186,7 +250,7 @@ export default function App() {
   }, []);
 
   // Open a specific chapter (with Offline Cache first)
-  const handleOpenChapter = useCallback(async (chap) => {
+  const handleOpenChapter = useCallback(async (chap, originView = null) => {
     const { language, subject, batch, chapter, title } = chap || {};
     const docxUrl = chap?.docx_url || chap?.url || chap?.doc_url || '';
     setReaderLoading(true);
@@ -210,7 +274,7 @@ export default function App() {
       }
 
       const meta = { language, subject, batch, chapter, title, docx_url: docxUrl, url: docxUrl };
-      openDocument(docData, meta);
+      openDocument(docData, meta, originView || currentViewRef.current || 'library');
     } catch (err) {
       setReaderError(err.message || 'Failed to download or parse the DOCX file.');
       alert(`Error loading chapter: ${err.message || 'Network error'}`);
@@ -219,9 +283,11 @@ export default function App() {
     }
   }, [openDocument]);
 
-  // URL Auto-loader on startup
+  // URL Auto-loader on startup (Runs strictly once on initial mount)
   useEffect(() => {
+    if (startupProcessedRef.current) return;
     if (chapters.length === 0) return;
+    startupProcessedRef.current = true;
 
     const params = new URLSearchParams(window.location.search);
     const lang = (params.get('lang') || params.get('language') || '').trim().toLowerCase();
@@ -245,6 +311,11 @@ export default function App() {
       return;
     }
 
+    if (viewParam === 'faq' || params.has('faq') || viewParam === 'faqs') {
+      setView('faq');
+      return;
+    }
+
     if (lang && subject && batch && chapter) {
       const found = chapters.find(c =>
         (c.language || c.lang || '').toLowerCase() === lang &&
@@ -255,7 +326,7 @@ export default function App() {
 
       if (found) {
         if ((found.status || '').toLowerCase() === 'published') {
-          handleOpenChapter(found);
+          handleOpenChapter(found, 'library');
         } else {
           alert(`Chapter "${found.chapter}" is currently in draft status and not available for reading.`);
         }
@@ -292,6 +363,19 @@ export default function App() {
     } catch {}
   }, []);
 
+  const handleSearchTranscript = useCallback((chap) => {
+    setActiveSearchChapter(chap);
+    setView('search');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', 'search');
+      if (chap?.chapter) {
+        url.searchParams.set('chapter', chap.chapter);
+      }
+      window.history.pushState({}, '', url.toString());
+    } catch {}
+  }, []);
+
   const handleOpenLive = useCallback(() => {
     setView('live');
     try {
@@ -300,6 +384,65 @@ export default function App() {
       window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
     } catch {}
   }, []);
+
+  const handleOpenFaq = useCallback(() => {
+    setView('faq');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('view', 'faq');
+      window.history.pushState({}, '', url.pathname + (url.search ? url.search : ''));
+    } catch {}
+  }, []);
+
+  const handlePlayFaqClip = useCallback((faq) => {
+    setActiveClipModal({
+      videoUrl: faq.youtube_url,
+      startTime: faq.start_time,
+      endTime: faq.end_time,
+      isClip: true,
+      title: faq.question
+    });
+  }, []);
+
+  const handleOpenFaqDocx = useCallback(async (faq) => {
+    if (!faq.docx_url) return;
+    setReturnViewAfterReader('faq');
+    const docUrl = faq.docx_url.trim();
+    const qid = faq.question_id || faq.id || 'Q';
+    setReaderLoading(true);
+    setReaderError('');
+    const docKey = `epata_faq_doc_${(docUrl || qid).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+    try {
+      let docData = null;
+      try {
+        const cached = localStorage.getItem(docKey);
+        if (cached) {
+          docData = JSON.parse(cached);
+        }
+      } catch {}
+
+      if (!docData) {
+        docData = await docxService.loadFromUrl(docUrl, faq.question ? `${qid}: ${faq.question}` : qid);
+      }
+
+      const meta = { 
+        language: faq.language || '', 
+        subject: faq.subject || '', 
+        batch: faq.batch || '', 
+        chapter: qid, 
+        title: faq.question, 
+        docx_url: docUrl, 
+        url: docUrl 
+      };
+      openDocument(docData, meta, 'faq');
+    } catch (err) {
+      setReaderError(err.message || 'Failed to download or parse the DOCX file.');
+      alert(`Error loading document: ${err.message || 'Network error'}`);
+    } finally {
+      setReaderLoading(false);
+    }
+  }, [openDocument]);
 
   const handleBackToLibrary = useCallback(() => {
     setView('library');
@@ -326,7 +469,8 @@ export default function App() {
   }, []);
 
   const handleCloseReader = () => {
-    setView('library');
+    const targetView = returnViewAfterReader || 'library';
+    setView(targetView);
     setActiveDoc(null);
     setActiveChapterMeta(null);
     const url = new URL(window.location.href);
@@ -334,8 +478,13 @@ export default function App() {
     url.searchParams.delete('subject');
     url.searchParams.delete('batch');
     url.searchParams.delete('chapter');
+    if (targetView === 'home') {
+      url.searchParams.delete('view');
+    } else {
+      url.searchParams.set('view', targetView);
+    }
     window.history.pushState({}, '', url.toString());
-    document.title = 'e-PATA Study Reader';
+    document.title = targetView === 'faq' ? 'e-PATA Study Reader • FAQs' : 'e-PATA Study Reader';
   };
 
   const handleOpenSample = () => {
@@ -463,9 +612,12 @@ export default function App() {
       {/* View 0: Home Page (Welcome & Overview) */}
       {view === 'home' && (
         <HomePage
+          onOpenMenu={handleOpenSidebar}
           onExploreLibrary={() => setView('library')}
           onOpenVideos={() => setView('videos')}
+          onOpenSearch={() => setView('search')}
           onOpenLive={handleOpenLive}
+          onOpenFaq={handleOpenFaq}
           onOpenAdmin={handleOpenAdmin}
           onInstallApp={handleInstallClick}
           onOpenDonate={() => setView('donate')}
@@ -475,6 +627,7 @@ export default function App() {
           }).length}
           languagesCount={masterData?.languages?.filter(l => (l.status || 'active').toLowerCase() !== 'inactive').length || 3}
           subjectsCount={masterData?.subjects?.filter(s => (s.status || 'active').toLowerCase() !== 'inactive').length || 2}
+          faqsCount={faqs.length}
         />
       )}
 
@@ -485,15 +638,18 @@ export default function App() {
           masterData={masterData}
           loading={loadingChapters}
           error={chaptersError}
-          onOpenChapter={handleOpenChapter}
+          onOpenMenu={handleOpenSidebar}
+          onOpenChapter={(chap) => handleOpenChapter(chap, 'library')}
           onOpenSample={handleOpenSample}
           onUploadFile={handleUploadFile}
           onLoadUrl={handleLoadUrl}
           onOpenAdmin={handleOpenAdmin}
           onOpenVideos={() => setView('videos')}
           onOpenLive={handleOpenLive}
+          onOpenFaq={handleOpenFaq}
           onRefresh={refreshAllData}
           onGoHome={() => setView('home')}
+          onSearchTranscript={handleSearchTranscript}
           onTriggerUpdatePreview={() => setSwUpdateAvailable(true)}
         />
       )}
@@ -507,7 +663,7 @@ export default function App() {
           onClose={handleCloseReader}
           prevChapter={prevChapter}
           nextChapter={nextChapter}
-          onNavigateChapter={(chap) => handleOpenChapter(chap)}
+          onNavigateChapter={(chap) => handleOpenChapter(chap, returnViewAfterReader)}
         />
       )}
 
@@ -516,11 +672,13 @@ export default function App() {
         <VideoGallery
           chapters={chapters}
           masterData={masterData}
+          onOpenMenu={handleOpenSidebar}
           onPlayVideo={(chap) => setActiveVideoChapter(chap)}
-          onOpenChapter={handleOpenChapter}
+          onOpenChapter={(chap) => handleOpenChapter(chap, 'videos')}
           onBackToLibrary={handleBackToLibrary}
           onGoHome={() => setView('home')}
           onOpenLive={handleOpenLive}
+          onOpenFaq={handleOpenFaq}
         />
       )}
 
@@ -529,15 +687,49 @@ export default function App() {
         <LiveClassesPage
           liveClasses={liveClasses}
           masterData={masterData}
+          onOpenMenu={handleOpenSidebar}
           onBackToLibrary={handleBackToLibrary}
           onGoHome={() => setView('home')}
           onOpenVideos={() => setView('videos')}
+          onOpenFaq={handleOpenFaq}
+        />
+      )}
+
+      {/* View: Dedicated e-PATA FAQ (Student Q&A & Video Clips Hub) */}
+      {view === 'faq' && (
+        <FaqPage
+          faqs={faqs}
+          masterData={masterData}
+          chapters={chapters}
+          onOpenMenu={handleOpenSidebar}
+          onBackToLibrary={handleBackToLibrary}
+          onGoHome={() => setView('home')}
+          onOpenVideos={() => setView('videos')}
+          onOpenLive={handleOpenLive}
+          onPlayClip={handlePlayFaqClip}
+          onOpenDocx={handleOpenFaqDocx}
+          onRefresh={refreshAllData}
+        />
+      )}
+
+      {/* View: e-PATA Audio Transcript Search */}
+      {view === 'search' && (
+        <EpataSearch
+          chapters={chapters}
+          masterData={masterData}
+          initialChapter={activeSearchChapter}
+          onGoHome={() => {
+            setActiveSearchChapter(null);
+            setView('home');
+          }}
+          onOpenMenu={handleOpenSidebar}
         />
       )}
 
       {/* View 4: Voluntary Support / Donate Page */}
       {view === 'donate' && (
         <DonatePage
+          onOpenMenu={handleOpenSidebar}
           onGoHome={() => setView('home')}
           onOpenLibrary={() => setView('library')}
           onOpenVideos={() => setView('videos')}
@@ -551,11 +743,14 @@ export default function App() {
             chapters={chapters}
             masterData={masterData}
             liveClasses={liveClasses}
+            faqs={faqs}
+            onOpenMenu={handleOpenSidebar}
             onRefresh={refreshAllData}
             onBackToLibrary={handleBackFromAdmin}
             onGoHome={handleBackFromAdmin}
             onLogout={handleLogout}
             onPreviewChapter={(chap) => handleOpenChapter(chap)}
+            onSearchTranscript={handleSearchTranscript}
           />
         ) : (
           <AdminLogin
@@ -566,19 +761,49 @@ export default function App() {
         )
       )}
 
-      {/* Global Embedded YouTube / Video Modal Player */}
+      {/* Global Navigation Sidebar Drawer (Hidden during 3D DOCX Reader) */}
+      {view !== 'reader' && (
+        <SidebarDrawer
+          isOpen={isSidebarOpen}
+          onClose={handleCloseSidebar}
+          currentView={view}
+          onNavigate={handleNavigateFromSidebar}
+          onInstallApp={handleInstallClick}
+          onHardRefresh={handleHardRefresh}
+          chaptersCount={chapters.filter(c => {
+            const st = (c.status || '').toUpperCase().trim();
+            return st === 'ON' || st === 'PUBLISHED' || st === 'ACTIVE' || st === '';
+          }).length}
+          videoCount={chapters.filter(c => Boolean((c.video_url || c.youtube_url || '').trim()) && (c.status || '').toLowerCase() === 'published').length}
+          faqCount={faqs.length}
+          searchCount={searchCount}
+        />
+      )}
+
+      {/* Global Embedded YouTube / Video Modal Player (Full Lessons or Q&A Clips) */}
       <VideoModal
-        isOpen={Boolean(activeVideoChapter)}
-        onClose={() => setActiveVideoChapter(null)}
+        isOpen={Boolean(activeVideoChapter || activeClipModal)}
+        onClose={() => {
+          setActiveVideoChapter(null);
+          setActiveClipModal(null);
+        }}
         chapter={activeVideoChapter}
+        videoUrl={activeClipModal?.videoUrl}
+        startTime={activeClipModal?.startTime}
+        endTime={activeClipModal?.endTime}
+        isClip={Boolean(activeClipModal?.isClip)}
+        title={activeClipModal?.title}
       />
 
-      {/* Mobile Floating Glassmorphic Bottom Navigation (Hidden in 3D Reading Mode) */}
+      {/* Mobile Floating Glassmorphic Bottom Navigation (Hidden in 3D Reading Mode and on Desktop) */}
       <BottomNav
         currentView={view}
         onChangeView={(nextView) => setView(nextView)}
+        onOpenSidebar={handleOpenSidebar}
         onHardRefresh={handleHardRefresh}
         videoCount={chapters.filter(c => Boolean((c.video_url || c.youtube_url || '').trim()) && (c.status || '').toLowerCase() === 'published').length}
+        faqCount={faqs.length}
+        searchCount={searchCount}
       />
 
       {/* PWA Installation & Add to Home Screen Instructions Modal */}

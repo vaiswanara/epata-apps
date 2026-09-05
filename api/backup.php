@@ -1,41 +1,77 @@
 <?php
 /**
  * e-PATA Study Reader - One-Click Full Backup & Restore API
+ * High-Performance SQLite Backend with Dual-Sync JSON/CSV
  */
 
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/db.php';
+
+function fetchMasterDataForBackup(PDO $db) {
+    $languages = $db->query('SELECT id, name, sort_order, status FROM languages ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    $subjects = $db->query('SELECT id, language_id as language, name, sort_order, status FROM subjects ORDER BY language_id ASC, sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    $batches = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM batches ORDER BY language_id ASC, subject_id ASC, sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    $topics = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM topics ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    $subTopics = $db->query('SELECT id, topic_id, language_id as language, subject_id as subject, name, sort_order, status FROM sub_topics ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+
+    return [
+        'languages' => $languages,
+        'subjects' => $subjects,
+        'batches' => $batches,
+        'topics' => $topics,
+        'sub_topics' => $subTopics
+    ];
+}
 
 $method = $_SERVER['REQUEST_METHOD'];
 
-$chaptersFilePath = __DIR__ . '/data/chapters.json';
-$masterFilePath = __DIR__ . '/data/master_data.json';
-
 try {
+    $db = getDB();
+
     // ==========================================
-    // GET: Export Full System Backup (Chapters + Master Data)
+    // GET: Export Full System Backup (Chapters + Master Data + Live + FAQs)
     // ==========================================
     if ($method === 'GET') {
         validateAdminAuth();
 
-        $chapters = [];
-        if (file_exists($chaptersFilePath)) {
-            $cContent = @file_get_contents($chaptersFilePath);
-            $chapters = json_decode($cContent, true) ?: [];
-        }
+        // 1. Chapters
+        $chapters = $db->query('
+            SELECT language, subject, batch, chapter, title, topic, sub_topic, docx_url, video_url, external_url, transcript_url, status 
+            FROM chapters 
+            ORDER BY sort_order ASC, id ASC
+        ')->fetchAll(PDO::FETCH_ASSOC);
 
-        $masterData = ['languages' => [], 'subjects' => [], 'batches' => []];
-        if (file_exists($masterFilePath)) {
-            $mContent = @file_get_contents($masterFilePath);
-            $masterData = json_decode($mContent, true) ?: $masterData;
-        }
+        // 2. Master Data
+        $masterData = fetchMasterDataForBackup($db);
 
-        // Auto-sync master data with chapters before generating backup snapshot
-        if (syncMasterDataWithChapters($masterData, $chapters)) {
-            file_put_contents($masterFilePath, json_encode($masterData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-        }
+        // 3. Live Classes
+        $liveClasses = $db->query('
+            SELECT id, title, subject, language, batch, day_of_week, date, time, duration_minutes, meet_url, instructor, topic, sort_order, status 
+            FROM live_classes 
+            ORDER BY sort_order ASC, id ASC
+        ')->fetchAll(PDO::FETCH_ASSOC);
 
-        $liveFilePath = __DIR__ . '/data/live_classes.json';
-        $liveClasses = file_exists($liveFilePath) ? (json_decode(@file_get_contents($liveFilePath), true) ?: []) : [];
+        // 4. FAQs
+        $faqs = $db->query('
+            SELECT id, question_id, language, subject, batch, chapter, topic, sub_topic, question, answer, student_name, youtube_url, start_time, end_time, docx_url, pdf_url, external_url, sort_order, status 
+            FROM faqs 
+            ORDER BY sort_order ASC, id ASC
+        ')->fetchAll(PDO::FETCH_ASSOC);
+
+        // Fallback to data files if DB tables happen to be empty
+        $dataDir = getDataDirectory();
+        if (empty($chapters) && file_exists($dataDir . '/chapters.json')) {
+            $chapters = json_decode(@file_get_contents($dataDir . '/chapters.json'), true) ?: [];
+        }
+        if (empty($masterData['languages']) && file_exists($dataDir . '/master_data.json')) {
+            $masterData = json_decode(@file_get_contents($dataDir . '/master_data.json'), true) ?: $masterData;
+        }
+        if (empty($liveClasses) && file_exists($dataDir . '/live_classes.json')) {
+            $liveClasses = json_decode(@file_get_contents($dataDir . '/live_classes.json'), true) ?: [];
+        }
+        if (empty($faqs) && file_exists($dataDir . '/faqs.json')) {
+            $faqs = json_decode(@file_get_contents($dataDir . '/faqs.json'), true) ?: [];
+        }
 
         $backup = [
             'app' => 'epata-reader',
@@ -46,14 +82,18 @@ try {
                 'total_languages' => count($masterData['languages'] ?? []),
                 'total_subjects' => count($masterData['subjects'] ?? []),
                 'total_batches' => count($masterData['batches'] ?? []),
-                'total_live_classes' => count($liveClasses)
+                'total_topics' => count($masterData['topics'] ?? []),
+                'total_sub_topics' => count($masterData['sub_topics'] ?? []),
+                'total_live_classes' => count($liveClasses),
+                'total_faqs' => count($faqs)
             ],
             'chapters' => $chapters,
             'master_data' => $masterData,
-            'live_classes' => $liveClasses
+            'live_classes' => $liveClasses,
+            'faqs' => $faqs
         ];
 
-        // If requested as download attachment
+        // If requested as direct download attachment
         if (isset($_GET['download']) && $_GET['download'] === 'true') {
             $dateStr = date('Y-m-d');
             $filename = "epata_full_backup_{$dateStr}.json";
@@ -96,153 +136,463 @@ try {
             exit();
         }
 
+        $action = $payload['action'] ?? $_GET['action'] ?? '';
+
+        // ----------------------------------------------------
+        // Action: Clear Database (Wipe all records)
+        // Requires double confirmation & admin password verification
+        // ----------------------------------------------------
+        if ($action === 'clear_database') {
+            $providedHash = '';
+            if (!empty($payload['passwordHash'])) {
+                $providedHash = strtolower(trim($payload['passwordHash']));
+            } elseif (!empty($payload['password'])) {
+                $providedHash = hash('sha256', trim($payload['password']));
+            }
+
+            if (!$providedHash || !hash_equals(ADMIN_PASSWORD_HASH, $providedHash)) {
+                http_response_code(401);
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Incorrect admin password. Database clear aborted.'
+                ]);
+                exit();
+            }
+
+            // 1. Safety Backup: automatic snapshot before wiping
+            $dataDir = getDataDirectory();
+            $backupDir = $dataDir . '/backups';
+            if (!is_dir($backupDir)) {
+                @mkdir($backupDir, 0775, true);
+            }
+            $currentDb = getDBPath();
+            $preClearFile = 'epata_pre_clear_' . date('Ymd_His') . '.db';
+            if (file_exists($currentDb)) {
+                @copy($currentDb, $backupDir . '/' . $preClearFile);
+            }
+
+            // 2. Wipe SQLite tables inside transaction
+            $db->beginTransaction();
+            try {
+                $db->exec('DELETE FROM chapters');
+                $db->exec('DELETE FROM sub_topics');
+                $db->exec('DELETE FROM topics');
+                $db->exec('DELETE FROM batches');
+                $db->exec('DELETE FROM subjects');
+                $db->exec('DELETE FROM languages');
+                $db->exec('DELETE FROM live_classes');
+                $db->exec('DELETE FROM faqs');
+                $db->exec("DELETE FROM sqlite_sequence WHERE name IN ('chapters', 'languages', 'subjects', 'batches', 'topics', 'sub_topics', 'live_classes', 'faqs')");
+                // Ensure initial_migration_done remains '1' so db.php won't auto-seed
+                $db->exec("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('initial_migration_done', '1')");
+                $db->commit();
+            } catch (Exception $e) {
+                if ($db->inTransaction()) {
+                    $db->rollBack();
+                }
+                http_response_code(500);
+                echo json_encode([
+                    'success' => false,
+                    'message' => 'Failed to clear database: ' . $e->getMessage()
+                ]);
+                exit();
+            }
+
+            // Optional VACUUM
+            try {
+                $db->exec('VACUUM');
+            } catch (Exception $e) {}
+
+            // 3. Sync empty states to secondary files (CSV & JSON)
+            syncSecondaryBackups($db);
+            if (function_exists('syncSecondaryFaqBackups')) {
+                syncSecondaryFaqBackups($db);
+            }
+
+            $targets = [getDataDirectory(), __DIR__ . '/data', dirname(dirname(__DIR__)) . '/api/data', dirname(dirname(__DIR__)) . '/dist/api/data'];
+            
+            // Empty master data sync
+            $emptyMaster = [
+                'languages' => [],
+                'subjects' => [],
+                'batches' => [],
+                'topics' => [],
+                'sub_topics' => []
+            ];
+            $encodedMaster = json_encode($emptyMaster, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            $seen = [];
+            foreach ($targets as $t) {
+                $real = realpath($t);
+                if ($real && !isset($seen[$real]) && is_dir($real)) {
+                    $seen[$real] = true;
+                    @file_put_contents($real . '/master_data.json', $encodedMaster, LOCK_EX);
+                }
+            }
+
+            // Empty live classes sync
+            $encodedLive = json_encode([], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            $seen = [];
+            foreach ($targets as $t) {
+                $real = realpath($t);
+                if ($real && !isset($seen[$real]) && is_dir($real)) {
+                    $seen[$real] = true;
+                    @file_put_contents($real . '/live_classes.json', $encodedLive, LOCK_EX);
+                }
+            }
+
+            echo json_encode([
+                'success' => true,
+                'message' => 'Database successfully cleared. All chapters, master data, live classes, and FAQs have been wiped.',
+                'safety_backup' => $preClearFile
+            ], JSON_UNESCAPED_UNICODE);
+            exit();
+        }
+
         $chapters = $payload['chapters'] ?? null;
         $masterData = $payload['master_data'] ?? null;
+        $liveClasses = $payload['live_classes'] ?? $payload['live'] ?? null;
+        $faqs = $payload['faqs'] ?? $payload['faq'] ?? null;
 
-        if (!is_array($chapters) && !is_array($masterData)) {
+        if (!is_array($chapters) && !is_array($masterData) && !is_array($liveClasses) && !is_array($faqs)) {
             http_response_code(400);
             echo json_encode([
                 'success' => false,
-                'message' => 'Backup payload must contain "chapters" array or "master_data" object.'
+                'message' => 'Backup payload must contain at least "chapters", "master_data", "live_classes", or "faqs".'
             ]);
             exit();
         }
 
-        // Helper to update chapters.csv
-        $syncCsv = function($csvPath, $chapList) {
-            $csvDir = dirname($csvPath);
-            if (!is_dir($csvDir)) {
-                @mkdir($csvDir, 0777, true);
-            }
-            $fp = @fopen($csvPath, 'w');
-            if ($fp) {
-                fwrite($fp, "\xEF\xBB\xBF");
-                $headers = ['language', 'subject', 'batch', 'chapter', 'title', 'docx_url', 'video_url', 'external_url', 'status'];
-                fputcsv($fp, $headers);
-                foreach ($chapList as $row) {
-                    $line = [];
-                    foreach ($headers as $key) {
-                        $val = isset($row[$key]) ? $row[$key] : '';
-                        if ($key === 'docx_url' && empty($val)) {
-                            $val = $row['url'] ?? $row['doc_url'] ?? '';
-                        }
-                        if ($key === 'video_url' && empty($val) && !empty($row['youtube_url'])) {
-                            $val = $row['youtube_url'];
-                        }
-                        if ($key === 'external_url' && empty($val)) {
-                            $val = $row['pdf_url'] ?? $row['link_url'] ?? '';
-                        }
-                        if ($key === 'status') {
-                            $uVal = strtoupper(trim((string)$val));
-                            $val = ($uVal === 'OFF' || $uVal === 'DRAFT' || $uVal === 'INACTIVE' || $uVal === '0') ? 'OFF' : 'ON';
-                        }
-                        $line[] = $val;
-                    }
-                    fputcsv($fp, $line);
-                }
-                fclose($fp);
-            }
-        };
+        $mode = strtolower(trim($payload['mode'] ?? 'update'));
+        $isUpdateMode = in_array($mode, ['update', 'merge']);
 
-        $restoredChaptersCount = 0;
-        $restoredMasterSummary = [];
+        // Consistency Check: Validate and auto-heal taxonomy relationships
+        $knownLanguages = [];
+        $knownSubjects = [];
+        $knownBatches = [];
 
-        // 1. Restore Chapters if provided
+        if (is_array($masterData)) {
+            foreach ($masterData['languages'] ?? [] as $l) {
+                if (!empty($l['id'])) $knownLanguages[strtolower(trim($l['id']))] = true;
+            }
+            foreach ($masterData['subjects'] ?? [] as $s) {
+                if (!empty($s['id'])) $knownSubjects[strtolower(trim($s['id']))] = true;
+            }
+            foreach ($masterData['batches'] ?? [] as $b) {
+                if (!empty($b['id'])) $knownBatches[trim($b['id'])] = true;
+            }
+        }
+
+        // Auto-heal taxonomy from chapters if missing
         if (is_array($chapters)) {
-            $chapDir = dirname($chaptersFilePath);
-            if (!is_dir($chapDir)) {
-                @mkdir($chapDir, 0777, true);
-            }
-            if (file_exists($chaptersFilePath)) {
-                @copy($chaptersFilePath, $chapDir . '/chapters.pre_restore_backup.json');
-            }
-            file_put_contents($chaptersFilePath, json_encode($chapters, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-            $syncCsv($chapDir . '/chapters.csv', $chapters);
+            if (!isset($masterData['languages']) || !is_array($masterData['languages'])) $masterData['languages'] = [];
+            if (!isset($masterData['subjects']) || !is_array($masterData['subjects'])) $masterData['subjects'] = [];
+            if (!isset($masterData['batches']) || !is_array($masterData['batches'])) $masterData['batches'] = [];
 
-            // Sync to paired directory in dev
-            $altChaptersPaths = [
-                dirname(dirname(__DIR__)) . '/api/data/chapters.json',
-                dirname(dirname(__DIR__)) . '/dist/api/data/chapters.json'
-            ];
-            foreach ($altChaptersPaths as $alt) {
-                $dir = dirname($alt);
-                if (is_dir($dir) && realpath($dir) !== realpath($chapDir)) {
-                    @file_put_contents($dir . '/chapters.json', json_encode($chapters, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
-                    $syncCsv($dir . '/chapters.csv', $chapters);
+            foreach ($chapters as $c) {
+                $lang = strtolower(trim($c['language'] ?? ''));
+                $sub = strtolower(trim($c['subject'] ?? ''));
+                $bat = trim($c['batch'] ?? '');
+                if ($lang && !isset($knownLanguages[$lang])) {
+                    $knownLanguages[$lang] = true;
+                    $masterData['languages'][] = ['id' => $lang, 'name' => ucfirst($lang), 'sort_order' => 99, 'status' => 'active'];
+                }
+                if ($sub && !isset($knownSubjects[$sub])) {
+                    $knownSubjects[$sub] = true;
+                    $masterData['subjects'][] = ['id' => $sub, 'language_id' => ($lang ?: 'kannada'), 'name' => ucfirst($sub), 'sort_order' => 99, 'status' => 'active'];
+                }
+                if ($bat && !isset($knownBatches[$bat])) {
+                    $knownBatches[$bat] = true;
+                    $masterData['batches'][] = ['id' => $bat, 'language_id' => ($lang ?: 'kannada'), 'subject_id' => ($sub ?: 'ast-kn'), 'name' => $bat, 'sort_order' => 99, 'status' => 'active'];
                 }
             }
-            $restoredChaptersCount = count($chapters);
         }
 
-        // 2. Restore Master Data if provided or load existing to sync
-        if (!is_array($masterData)) {
-            if (file_exists($masterFilePath)) {
-                $masterData = json_decode(@file_get_contents($masterFilePath), true) ?: [];
-            } else {
-                $masterData = ['languages' => [], 'subjects' => [], 'batches' => []];
+        // Safety: Backup existing database before restoring
+        $dataDir = getDataDirectory();
+        $preRestoreBackup = $dataDir . '/epata_pre_restore_' . date('Ymd_His') . '.db';
+        $currentDb = getDBPath();
+        if (file_exists($currentDb)) {
+            @copy($currentDb, $preRestoreBackup);
+        }
+
+        $db->beginTransaction();
+        try {
+            $restoredChaptersCount = 0;
+            $updatedChaptersCount = 0;
+            $newChaptersCount = 0;
+            $restoredMasterSummary = [
+                'languages' => 0, 'subjects' => 0, 'batches' => 0, 'topics' => 0, 'sub_topics' => 0
+            ];
+            $restoredLiveCount = 0;
+            $restoredFaqCount = 0;
+
+            // 1. Restore Chapters
+            if (is_array($chapters)) {
+                if (!$isUpdateMode) {
+                    $db->exec('DELETE FROM chapters');
+                }
+
+                $findStmt = $db->prepare('SELECT id FROM chapters WHERE chapter = ? AND language = ? AND subject = ? AND batch = ? LIMIT 1');
+                $updateStmt = $db->prepare('
+                    UPDATE chapters 
+                    SET title = ?, topic = ?, sub_topic = ?, docx_url = ?, video_url = ?, external_url = ?, transcript_url = ?, sort_order = ?, status = ?, updated_at = CURRENT_TIMESTAMP 
+                    WHERE id = ?
+                ');
+                $insertStmt = $db->prepare('
+                    INSERT INTO chapters (chapter, title, language, subject, batch, topic, sub_topic, docx_url, video_url, external_url, transcript_url, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+
+                foreach ($chapters as $idx => $c) {
+                    $ch = trim($c['chapter'] ?? '');
+                    $title = trim($c['title'] ?? '');
+                    $lang = strtolower(trim($c['language'] ?? 'kannada'));
+                    $sub = strtolower(trim($c['subject'] ?? 'ast-kn'));
+                    $bat = trim($c['batch'] ?? '2025');
+                    $top = trim($c['topic'] ?? '');
+                    $subTop = trim($c['sub_topic'] ?? '');
+                    $docx = trim($c['docx_url'] ?? $c['url'] ?? '');
+                    $vid = trim($c['video_url'] ?? '');
+                    $ext = trim($c['external_url'] ?? '');
+                    $transcript = trim($c['transcript_url'] ?? $c['transcript'] ?? $c['subtitle_url'] ?? '');
+                    $status = (strtoupper($c['status'] ?? 'ON') === 'OFF' ? 'OFF' : 'ON');
+
+                    if ($isUpdateMode) {
+                        $findStmt->execute([$ch, $lang, $sub, $bat]);
+                        $existingId = $findStmt->fetchColumn();
+                        if ($existingId) {
+                            $updateStmt->execute([$title, $top, $subTop, $docx, $vid, $ext, $transcript, $idx, $status, $existingId]);
+                            $updatedChaptersCount++;
+                        } else {
+                            $insertStmt->execute([$ch, $title, $lang, $sub, $bat, $top, $subTop, $docx, $vid, $ext, $transcript, $idx, $status]);
+                            $newChaptersCount++;
+                        }
+                    } else {
+                        $insertStmt->execute([$ch, $title, $lang, $sub, $bat, $top, $subTop, $docx, $vid, $ext, $transcript, $idx, $status]);
+                        $newChaptersCount++;
+                    }
+                }
+                $restoredChaptersCount = count($chapters);
             }
-        }
 
-        // Always sync master data with all chapters (both restored and existing)
-        $allChaptersForSync = is_array($chapters) ? $chapters : [];
-        if (empty($allChaptersForSync) && file_exists($chaptersFilePath)) {
-            $allChaptersForSync = json_decode(@file_get_contents($chaptersFilePath), true) ?: [];
-        }
-        syncMasterDataWithChapters($masterData, $allChaptersForSync);
+            // 2. Restore Master Data
+            if (is_array($masterData)) {
+                if (!empty($masterData['languages']) && is_array($masterData['languages'])) {
+                    if (!$isUpdateMode) {
+                        $db->exec('DELETE FROM languages');
+                    }
+                    $ins = $db->prepare('INSERT OR REPLACE INTO languages (id, name, sort_order, status) VALUES (?, ?, ?, ?)');
+                    foreach ($masterData['languages'] as $idx => $l) {
+                        $ins->execute([
+                            strtolower(trim($l['id'] ?? '')),
+                            trim($l['name'] ?? ''),
+                            intval($l['sort_order'] ?? $idx),
+                            strtolower(trim($l['status'] ?? 'active'))
+                        ]);
+                    }
+                    $restoredMasterSummary['languages'] = count($masterData['languages']);
+                }
 
-        $masterDir = dirname($masterFilePath);
-        if (!is_dir($masterDir)) {
-            @mkdir($masterDir, 0777, true);
-        }
-        if (file_exists($masterFilePath)) {
-            @copy($masterFilePath, $masterDir . '/master_data.pre_restore_backup.json');
-        }
-        file_put_contents($masterFilePath, json_encode($masterData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+                if (!empty($masterData['subjects']) && is_array($masterData['subjects'])) {
+                    if (!$isUpdateMode) {
+                        $db->exec('DELETE FROM subjects');
+                    }
+                    $ins = $db->prepare('INSERT OR REPLACE INTO subjects (id, language_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?)');
+                    foreach ($masterData['subjects'] as $idx => $s) {
+                        $ins->execute([
+                            strtolower(trim($s['id'] ?? '')),
+                            strtolower(trim($s['language'] ?? $s['language_id'] ?? 'kannada')),
+                            trim($s['name'] ?? ''),
+                            intval($s['sort_order'] ?? $idx),
+                            strtolower(trim($s['status'] ?? 'active'))
+                        ]);
+                    }
+                    $restoredMasterSummary['subjects'] = count($masterData['subjects']);
+                }
 
-        // Sync to paired directory in dev
-        $altMasterPaths = [
-            dirname(dirname(__DIR__)) . '/api/data/master_data.json',
-            dirname(dirname(__DIR__)) . '/dist/api/data/master_data.json'
-        ];
-        foreach ($altMasterPaths as $alt) {
-            $dir = dirname($alt);
-            if (is_dir($dir) && realpath($dir) !== realpath($masterDir)) {
-                @file_put_contents($dir . '/master_data.json', json_encode($masterData, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE), LOCK_EX);
+                if (!empty($masterData['batches']) && is_array($masterData['batches'])) {
+                    if (!$isUpdateMode) {
+                        $db->exec('DELETE FROM batches');
+                    }
+                    $ins = $db->prepare('INSERT OR REPLACE INTO batches (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
+                    foreach ($masterData['batches'] as $idx => $b) {
+                        $ins->execute([
+                            trim($b['id'] ?? ''),
+                            strtolower(trim($b['language'] ?? $b['language_id'] ?? 'kannada')),
+                            strtolower(trim($b['subject'] ?? $b['subject_id'] ?? 'ast-kn')),
+                            trim($b['name'] ?? ''),
+                            intval($b['sort_order'] ?? $idx),
+                            strtolower(trim($b['status'] ?? 'active'))
+                        ]);
+                    }
+                    $restoredMasterSummary['batches'] = count($masterData['batches']);
+                }
+
+                if (!empty($masterData['topics']) && is_array($masterData['topics'])) {
+                    if (!$isUpdateMode) {
+                        $db->exec('DELETE FROM topics');
+                    }
+                    $ins = $db->prepare('INSERT OR REPLACE INTO topics (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
+                    foreach ($masterData['topics'] as $idx => $t) {
+                        $ins->execute([
+                            trim($t['id'] ?? $t['name'] ?? ''),
+                            strtolower(trim($t['language'] ?? $t['language_id'] ?? 'all')),
+                            strtolower(trim($t['subject'] ?? $t['subject_id'] ?? 'all')),
+                            trim($t['name'] ?? ''),
+                            intval($t['sort_order'] ?? $idx),
+                            strtolower(trim($t['status'] ?? 'active'))
+                        ]);
+                    }
+                    $restoredMasterSummary['topics'] = count($masterData['topics']);
+                }
+
+                if (!empty($masterData['sub_topics']) && is_array($masterData['sub_topics'])) {
+                    if (!$isUpdateMode) {
+                        $db->exec('DELETE FROM sub_topics');
+                    }
+                    $ins = $db->prepare('INSERT OR REPLACE INTO sub_topics (id, topic_id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
+                    foreach ($masterData['sub_topics'] as $idx => $st) {
+                        $ins->execute([
+                            trim($st['id'] ?? $st['name'] ?? ''),
+                            trim($st['topic_id'] ?? 'General'),
+                            strtolower(trim($st['language'] ?? $st['language_id'] ?? 'all')),
+                            strtolower(trim($st['subject'] ?? $st['subject_id'] ?? 'all')),
+                            trim($st['name'] ?? ''),
+                            intval($st['sort_order'] ?? $idx),
+                            strtolower(trim($st['status'] ?? 'active'))
+                        ]);
+                    }
+                    $restoredMasterSummary['sub_topics'] = count($masterData['sub_topics']);
+                }
             }
-        }
 
-        // 3. Restore Live Classes if provided
-        $restoredLiveCount = 0;
-        if (isset($body['live_classes']) && is_array($body['live_classes'])) {
-            $liveFilePath = __DIR__ . '/data/live_classes.json';
-            $liveJson = json_encode(array_values($body['live_classes']), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-            @file_put_contents($liveFilePath, $liveJson, LOCK_EX);
-            $distLive = dirname(dirname(__DIR__)) . '/dist/api/data/live_classes.json';
-            if (is_dir(dirname($distLive))) {
-                @file_put_contents($distLive, $liveJson, LOCK_EX);
+            // 3. Restore Live Classes
+            if (is_array($liveClasses)) {
+                if (!$isUpdateMode) {
+                    $db->exec('DELETE FROM live_classes');
+                }
+                $ins = $db->prepare('
+                    INSERT OR REPLACE INTO live_classes (id, title, subject, language, batch, day_of_week, date, time, duration_minutes, meet_url, instructor, topic, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                foreach ($liveClasses as $idx => $l) {
+                    $ins->execute([
+                        trim($l['id'] ?? ('live-' . ($idx + 1))),
+                        trim($l['title'] ?? ''),
+                        strtolower(trim($l['subject'] ?? 'ast-kn')),
+                        strtolower(trim($l['language'] ?? 'kannada')),
+                        trim($l['batch'] ?? '2025'),
+                        trim($l['day_of_week'] ?? ''),
+                        trim($l['date'] ?? ''),
+                        trim($l['time'] ?? '07:30 AM'),
+                        intval($l['duration_minutes'] ?? 90),
+                        trim($l['meet_url'] ?? ''),
+                        trim($l['instructor'] ?? 'Vaiswanara'),
+                        trim($l['topic'] ?? ''),
+                        $idx,
+                        strtolower(trim($l['status'] ?? 'active'))
+                    ]);
+                }
+                $restoredLiveCount = count($liveClasses);
             }
-            $restoredLiveCount = count($body['live_classes']);
+
+            // 4. Restore FAQs
+            if (is_array($faqs)) {
+                if (!$isUpdateMode) {
+                    $db->exec('DELETE FROM faqs');
+                }
+                $ins = $db->prepare('
+                    INSERT OR REPLACE INTO faqs (id, question_id, language, subject, batch, chapter, topic, sub_topic, question, answer, student_name, youtube_url, start_time, end_time, docx_url, pdf_url, external_url, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                foreach ($faqs as $idx => $f) {
+                    $ins->execute([
+                        trim($f['id'] ?? ('faq-' . ($idx + 1))),
+                        trim($f['question_id'] ?? ''),
+                        strtolower(trim($f['language'] ?? 'telugu')),
+                        trim($f['subject'] ?? 'General'),
+                        trim($f['batch'] ?? 'General'),
+                        trim($f['chapter'] ?? 'General'),
+                        trim($f['topic'] ?? 'General'),
+                        trim($f['sub_topic'] ?? 'General'),
+                        trim($f['question'] ?? ''),
+                        trim($f['answer'] ?? ''),
+                        trim($f['student_name'] ?? ''),
+                        trim($f['youtube_url'] ?? ''),
+                        trim($f['start_time'] ?? ''),
+                        trim($f['end_time'] ?? ''),
+                        trim($f['docx_url'] ?? ''),
+                        trim($f['pdf_url'] ?? ''),
+                        trim($f['external_url'] ?? ''),
+                        $idx,
+                        strtolower(trim($f['status'] ?? 'active'))
+                    ]);
+                }
+                $restoredFaqCount = count($faqs);
+            }
+
+            $db->commit();
+
+            // Sync database records back to all secondary backup files
+            syncSecondaryBackups($db);
+
+            // Sync master data to JSON files
+            $encodedMaster = json_encode(fetchMasterDataForBackup($db), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            $targets = [getDataDirectory(), __DIR__ . '/data', dirname(dirname(__DIR__)) . '/api/data', dirname(dirname(__DIR__)) . '/dist/api/data'];
+            $seen = [];
+            foreach ($targets as $t) {
+                $real = realpath($t);
+                if ($real && !isset($seen[$real]) && is_dir($real)) {
+                    $seen[$real] = true;
+                    @file_put_contents($real . '/master_data.json', $encodedMaster, LOCK_EX);
+                }
+            }
+
+            // Sync live classes to JSON files
+            $liveAll = $db->query('SELECT id, title, subject, language, batch, day_of_week, date, time, duration_minutes, meet_url, instructor, topic, sort_order, status FROM live_classes ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+            $encodedLive = json_encode($liveAll, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            $seen = [];
+            foreach ($targets as $t) {
+                $real = realpath($t);
+                if ($real && !isset($seen[$real]) && is_dir($real)) {
+                    $seen[$real] = true;
+                    @file_put_contents($real . '/live_classes.json', $encodedLive, LOCK_EX);
+                }
+            }
+
+            // Sync FAQs to JSON files
+            if (function_exists('syncSecondaryFaqBackups')) {
+                syncSecondaryFaqBackups($db);
+            }
+
+            $modeText = $isUpdateMode ? 'Updated & Merged' : 'Overwritten & Restored';
+            $chapterDetail = $isUpdateMode
+                ? "{$newChaptersCount} new, {$updatedChaptersCount} updated"
+                : "{$restoredChaptersCount} total";
+
+            echo json_encode([
+                'success' => true,
+                'message' => "Backup {$modeText} successfully ({$chapterDetail} chapters, " .
+                             "{$restoredMasterSummary['languages']} languages, " .
+                             "{$restoredMasterSummary['subjects']} subjects, " .
+                             "{$restoredMasterSummary['batches']} batches, " .
+                             "{$restoredMasterSummary['topics']} topics, " .
+                             "{$restoredMasterSummary['sub_topics']} sub-topics, " .
+                             "{$restoredLiveCount} live classes, {$restoredFaqCount} FAQs).",
+                'data' => [
+                    'mode' => $isUpdateMode ? 'update' : 'overwrite',
+                    'restored_chapters' => $restoredChaptersCount,
+                    'new_chapters' => $newChaptersCount,
+                    'updated_chapters' => $updatedChaptersCount,
+                    'restored_master' => $restoredMasterSummary
+                ]
+            ], JSON_UNESCAPED_UNICODE);
+            exit();
+
+        } catch (Exception $e) {
+            $db->rollBack();
+            throw $e;
         }
-
-        $restoredMasterSummary = [
-            'languages' => count($masterData['languages'] ?? []),
-            'subjects' => count($masterData['subjects'] ?? []),
-            'batches' => count($masterData['batches'] ?? []),
-            'live_classes' => $restoredLiveCount
-        ];
-
-        echo json_encode([
-            'success' => true,
-            'message' => "Backup restored successfully: {$restoredChaptersCount} chapters, " . 
-                         ($restoredMasterSummary['languages'] ?? 0) . " languages, " . 
-                         ($restoredMasterSummary['subjects'] ?? 0) . " subjects, " . 
-                         ($restoredMasterSummary['batches'] ?? 0) . " batches.",
-            'data' => [
-                'restored_chapters' => $restoredChaptersCount,
-                'restored_master' => $restoredMasterSummary
-            ]
-        ], JSON_UNESCAPED_UNICODE);
-        exit();
     }
 
     http_response_code(405);

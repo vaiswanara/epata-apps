@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Download, CheckCircle, BookOpen, FileDown, ExternalLink, Link2 } from 'lucide-react';
+import { Download, CheckCircle, BookOpen, FileDown, ExternalLink, Link2, Search } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { docxService } from '../../services/docxService';
 import { pdfService } from '../../services/pdfService';
 import { getChapterExternalLinks } from '../../utils/resourceUtils';
 
-export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayVideo, onOpenResources }) {
+export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayVideo, onOpenResources, onSearchTranscript }) {
   const [isSaved, setIsSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -17,9 +17,12 @@ export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayV
   const hasExternal = links.length > 0;
   const singleLink = links.length === 1 ? links[0] : null;
 
+  const transcriptUrl = chapter.transcript_url || '';
+  const hasTranscript = Boolean(transcriptUrl.trim());
+
   const videoUrl = chapter.video_url || chapter.youtube_url || '';
   const hasVideo = Boolean(videoUrl.trim());
-  const hasAnyResource = isDocx || hasVideo || hasExternal;
+  const hasAnyResource = isDocx || hasVideo || hasExternal || hasTranscript;
 
   const docKey = `epata_doc_${(docxUrl || chapter.chapter).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
@@ -101,7 +104,29 @@ export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayV
 
       {/* Row 2: Chapter Keyword (KA01) on Left + Action Buttons on Right */}
       <div className="chapter-card-bottom-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-        <div className="chapter-id-badge">{chapter.chapter}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <div className="chapter-id-badge">{chapter.chapter}</div>
+          {(chapter.sub_topic || chapter.topic) && (
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                padding: '2px 7px',
+                borderRadius: '6px',
+                background: 'rgba(99, 102, 241, 0.09)',
+                color: 'var(--accent-color)',
+                border: '1px solid rgba(99, 102, 241, 0.18)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                maxWidth: '120px'
+              }}
+              title={chapter.sub_topic ? `${chapter.topic ? `${chapter.topic} › ` : ''}${chapter.sub_topic}` : chapter.topic}
+            >
+              {chapter.sub_topic || chapter.topic}
+            </span>
+          )}
+        </div>
 
         <div className="chapter-card-actions">
           {/* 1. DOCX ACTIONS (Only shown if DOCX file exists) */}
@@ -170,6 +195,27 @@ export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayV
               aria-label="Play YouTube Video"
             >
               <YoutubeIcon size={18} color="currentColor" />
+            </button>
+          )}
+
+          {/* Audio Transcript Search Icon */}
+          {hasTranscript && (
+            <button
+              type="button"
+              className="btn-card-icon btn-transcript-icon"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSearchTranscript?.(chapter);
+              }}
+              title={`Search Audio Transcript: ${chapter.chapter} - ${chapter.title || ''}`}
+              aria-label="Search Audio Transcript"
+              style={{
+                color: '#0284c7',
+                background: 'rgba(2, 132, 199, 0.08)',
+                borderColor: 'rgba(2, 132, 199, 0.25)'
+              }}
+            >
+              <Search size={16} />
             </button>
           )}
 

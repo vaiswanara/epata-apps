@@ -17,6 +17,9 @@ function normalizeChapterStatus($status) {
 
 function formatChapterOutput($row) {
     $row['status'] = normalizeChapterStatus($row['status'] ?? 'ON');
+    $row['topic'] = trim($row['topic'] ?? '');
+    $row['sub_topic'] = trim($row['sub_topic'] ?? '');
+    $row['transcript_url'] = trim($row['transcript_url'] ?? '');
     $extUrl = trim($row['external_url'] ?? '');
     $links = [];
     if (!empty($extUrl)) {
@@ -40,9 +43,11 @@ try {
         $subject = isset($_GET['subject']) ? strtolower(trim($_GET['subject'])) : '';
         $batch = isset($_GET['batch']) ? strtolower(trim($_GET['batch'])) : '';
         $chapter = isset($_GET['chapter']) ? strtolower(trim($_GET['chapter'])) : '';
+        $topic = isset($_GET['topic']) ? trim($_GET['topic']) : '';
+        $subTopic = isset($_GET['sub_topic']) ? trim($_GET['sub_topic']) : '';
         $onlyPublished = isset($_GET['published']) ? filter_var($_GET['published'], FILTER_VALIDATE_BOOLEAN) : false;
 
-        $sql = 'SELECT id, chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status 
+        $sql = 'SELECT id, chapter, title, language, subject, batch, topic, sub_topic, docx_url, video_url, external_url, transcript_url, sort_order, status 
                 FROM chapters WHERE 1=1';
         $params = [];
 
@@ -61,6 +66,14 @@ try {
         if ($chapter) {
             $sql .= ' AND LOWER(chapter) = :chapter';
             $params[':chapter'] = $chapter;
+        }
+        if ($topic) {
+            $sql .= ' AND LOWER(topic) = :topic';
+            $params[':topic'] = strtolower($topic);
+        }
+        if ($subTopic) {
+            $sql .= ' AND LOWER(sub_topic) = :sub_topic';
+            $params[':sub_topic'] = strtolower($subTopic);
         }
         if ($onlyPublished) {
             $sql .= " AND status = 'ON'";
@@ -185,6 +198,9 @@ try {
                     if (empty($entry['external_url'])) {
                         $entry['external_url'] = $entry['pdf_url'] ?? $entry['link_url'] ?? '';
                     }
+                    if (empty($entry['transcript_url'])) {
+                        $entry['transcript_url'] = $entry['transcript'] ?? $entry['subtitle_url'] ?? $entry['subtitles'] ?? '';
+                    }
                     $importedChapters[] = $entry;
                 }
             }
@@ -200,19 +216,22 @@ try {
                 // Clear existing and bulk insert in single transaction
                 $db->exec('DELETE FROM chapters');
                 $stmt = $db->prepare('
-                    INSERT INTO chapters (chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO chapters (chapter, title, language, subject, batch, topic, sub_topic, docx_url, video_url, external_url, transcript_url, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ');
                 foreach ($importedChapters as $idx => $c) {
                     $stmt->execute([
                         trim($c['chapter']),
                         trim($c['title'] ?? ''),
                         strtolower(trim($c['language'] ?? 'kannada')),
-                        strtolower(trim($c['subject'] ?? 'astrology')),
+                        strtolower(trim($c['subject'] ?? 'ast-kn')),
                         trim($c['batch'] ?? '2025'),
+                        trim($c['topic'] ?? ''),
+                        trim($c['sub_topic'] ?? ''),
                         trim($c['docx_url'] ?? ''),
                         trim($c['video_url'] ?? ''),
                         trim($c['external_url'] ?? ''),
+                        trim($c['transcript_url'] ?? ''),
                         $idx,
                         normalizeChapterStatus($c['status'] ?? 'ON')
                     ]);
@@ -276,6 +295,8 @@ try {
         $batch = trim($data['batch'] ?? '');
         $chapter = trim($data['chapter'] ?? '');
         $title = trim($data['title'] ?? '');
+        $topic = trim($data['topic'] ?? '');
+        $sub_topic = trim($data['sub_topic'] ?? '');
         $docx_url = trim($data['docx_url'] ?? $data['url'] ?? $data['doc_url'] ?? '');
         $video_url = trim($data['video_url'] ?? $data['youtube_url'] ?? '');
         $external_url = trim($data['external_url'] ?? $data['pdf_url'] ?? $data['link_url'] ?? '');
@@ -314,8 +335,8 @@ try {
         $nextOrder = $orderStmt->fetchColumn();
 
         $insStmt = $db->prepare('
-            INSERT INTO chapters (chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chapters (chapter, title, language, subject, batch, topic, sub_topic, docx_url, video_url, external_url, transcript_url, sort_order, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ');
         $insStmt->execute([
             $chapter,
@@ -323,9 +344,12 @@ try {
             $language,
             $subject,
             $batch,
+            $topic,
+            $sub_topic,
             $docx_url,
             $video_url,
             $external_url,
+            $transcript_url,
             $nextOrder,
             $status
         ]);
@@ -339,9 +363,12 @@ try {
             'batch' => $batch,
             'chapter' => $chapter,
             'title' => $title,
+            'topic' => $topic,
+            'sub_topic' => $sub_topic,
             'docx_url' => $docx_url,
             'video_url' => $video_url,
             'external_url' => $external_url,
+            'transcript_url' => $transcript_url,
             'status' => $status
         ]);
 
@@ -403,18 +430,21 @@ try {
         $newBatch = trim($updated['batch'] ?? $existing['batch']);
         $newChap = trim($updated['chapter'] ?? $existing['chapter']);
         $newTitle = trim($updated['title'] ?? $existing['title']);
+        $newTopic = trim(isset($updated['topic']) ? $updated['topic'] : ($existing['topic'] ?? ''));
+        $newSubTopic = trim(isset($updated['sub_topic']) ? $updated['sub_topic'] : ($existing['sub_topic'] ?? ''));
         $newDocx = trim(isset($updated['docx_url']) ? $updated['docx_url'] : (isset($updated['url']) ? $updated['url'] : (isset($updated['doc_url']) ? $updated['doc_url'] : $existing['docx_url'])));
         $newVideo = trim(isset($updated['video_url']) ? $updated['video_url'] : (isset($updated['youtube_url']) ? $updated['youtube_url'] : $existing['video_url']));
         $newExt = trim(isset($updated['external_url']) ? $updated['external_url'] : (isset($updated['pdf_url']) ? $updated['pdf_url'] : (isset($updated['link_url']) ? $updated['link_url'] : $existing['external_url'])));
+        $newTranscript = trim(isset($updated['transcript_url']) ? $updated['transcript_url'] : ($existing['transcript_url'] ?? ''));
         $newStatus = normalizeChapterStatus($updated['status'] ?? $existing['status']);
 
         $updStmt = $db->prepare('
             UPDATE chapters 
-            SET language = ?, subject = ?, batch = ?, chapter = ?, title = ?, docx_url = ?, video_url = ?, external_url = ?, status = ?, updated_at = CURRENT_TIMESTAMP
+            SET language = ?, subject = ?, batch = ?, chapter = ?, title = ?, topic = ?, sub_topic = ?, docx_url = ?, video_url = ?, external_url = ?, transcript_url = ?, status = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         ');
         $updStmt->execute([
-            $newLang, $newSub, $newBatch, $newChap, $newTitle, $newDocx, $newVideo, $newExt, $newStatus, $existing['id']
+            $newLang, $newSub, $newBatch, $newChap, $newTitle, $newTopic, $newSubTopic, $newDocx, $newVideo, $newExt, $newTranscript, $newStatus, $existing['id']
         ]);
 
         syncSecondaryBackups($db);
@@ -426,9 +456,12 @@ try {
             'batch' => $newBatch,
             'chapter' => $newChap,
             'title' => $newTitle,
+            'topic' => $newTopic,
+            'sub_topic' => $newSubTopic,
             'docx_url' => $newDocx,
             'video_url' => $newVideo,
             'external_url' => $newExt,
+            'transcript_url' => $newTranscript,
             'status' => $newStatus
         ]);
 

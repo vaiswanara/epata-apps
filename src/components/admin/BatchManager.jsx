@@ -6,7 +6,7 @@ import { api } from '../../services/api';
 export function BatchManager({ batches = [], languages = [], subjects = [], chapters = [], onRefresh, showFeedback }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [form, setForm] = useState({ id: '', name: '', language: 'kannada', subject: 'astrology', status: 'active' });
+  const [form, setForm] = useState({ id: '', name: '', language: 'kannada', subject: 'ast-kn', status: 'active' });
   const [saving, setSaving] = useState(false);
 
   const [filterLang, setFilterLang] = useState('all');
@@ -86,7 +86,7 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
     const validSubs = subjects.filter(s => (s.language || '').toLowerCase() === defaultLang.toLowerCase());
     const defaultSub = filterSubject !== 'all' && validSubs.some(s => s.id === filterSubject)
       ? filterSubject
-      : (validSubs[0]?.id || 'astrology');
+      : (validSubs[0]?.id || 'ast-kn');
 
     setForm({
       id: '',
@@ -100,11 +100,13 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
 
   const openEdit = (b) => {
     setEditingItem(b);
+    const bLang = b.language || 'kannada';
+    const validSubs = subjects.filter(s => (s.language || '').toLowerCase() === bLang.toLowerCase());
     setForm({
       id: b.id,
       name: b.name,
-      language: b.language || 'kannada',
-      subject: b.subject || 'astrology',
+      language: bLang,
+      subject: b.subject || validSubs[0]?.id || 'ast-kn',
       status: b.status || 'active'
     });
     setModalOpen(true);

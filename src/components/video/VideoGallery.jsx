@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Home, Search, BookOpen, FileDown, 
-  Play, Sparkles, X, CheckCircle, Video,
+  Play, Sparkles, X, CheckCircle, Video, Menu,
   Globe, GraduationCap, Calendar, SlidersHorizontal, Check, FileText, ExternalLink 
 } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
@@ -139,6 +139,30 @@ function VideoCardItem({ chapter, onPlayVideo, onOpenChapter, onOpenPdf, onExpor
 
       {/* Card Content & Action Area */}
       <div className="video-card-body">
+        {(chapter.topic || chapter.sub_topic) && (
+          <div style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            fontSize: '0.72rem',
+            color: 'var(--primary-color, #1a73e8)',
+            background: 'rgba(26, 115, 232, 0.08)',
+            padding: '2px 7px',
+            borderRadius: 6,
+            fontWeight: 600,
+            marginBottom: '6px',
+            width: 'fit-content'
+          }}>
+            <span>🏷️ {chapter.topic}</span>
+            {chapter.sub_topic && (
+              <>
+                <span style={{ opacity: 0.5 }}>›</span>
+                <span>{chapter.sub_topic}</span>
+              </>
+            )}
+          </div>
+        )}
+
         <h3 className="video-card-title" title={chapter.title || chapter.chapter}>
           {chapter.title || chapter.chapter}
         </h3>
@@ -210,18 +234,37 @@ export function VideoGallery({
   onOpenChapter,
   onBackToLibrary,
   onGoHome,
-  onOpenLive
+  onOpenLive,
+  onOpenMenu
 }) {
   const [selectedLanguage, setSelectedLanguage] = useState(() => {
-    try { return localStorage.getItem('epata_pref_lang') || ''; } catch { return ''; }
+    try {
+      return localStorage.getItem('epata_videos_pref_configured') === 'true'
+        ? (localStorage.getItem('epata_videos_pref_lang') || '')
+        : '';
+    } catch { return ''; }
   });
   const [selectedSubject, setSelectedSubject] = useState(() => {
-    try { return localStorage.getItem('epata_pref_subject') || ''; } catch { return ''; }
+    try {
+      return localStorage.getItem('epata_videos_pref_configured') === 'true'
+        ? (localStorage.getItem('epata_videos_pref_subject') || '')
+        : '';
+    } catch { return ''; }
   });
   const [selectedBatch, setSelectedBatch] = useState(() => {
-    try { return localStorage.getItem('epata_pref_batch') || ''; } catch { return ''; }
+    try {
+      return localStorage.getItem('epata_videos_pref_configured') === 'true'
+        ? (localStorage.getItem('epata_videos_pref_batch') || '')
+        : '';
+    } catch { return ''; }
   });
-  const [isFilterExpanded, setIsFilterExpanded] = useState(false);
+  const [selectedTopic, setSelectedTopic] = useState('all');
+  const [selectedSubTopic, setSelectedSubTopic] = useState('all');
+  const [isFilterExpanded, setIsFilterExpanded] = useState(() => {
+    try {
+      return localStorage.getItem('epata_videos_pref_configured') !== 'true';
+    } catch { return true; }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [exportingId, setExportingId] = useState(null);
   const [activePdfChapter, setActivePdfChapter] = useState(null);
@@ -237,13 +280,15 @@ export function VideoGallery({
 
   const getSubjectName = (id) => {
     if (!id) return '';
+    if (id.toLowerCase() === 'all') return 'ALL';
     const found = masterData?.subjects?.find(s => s.id.toLowerCase() === id.toLowerCase());
     return found ? found.name : capitalize(id);
   };
 
   const getBatchName = (id) => {
     if (!id) return '';
-    const found = masterData?.batches?.find(b => b.id.toLowerCase() === id.toLowerCase());
+    if (id.toLowerCase() === 'all') return 'ALL';
+    const found = masterData?.batches?.find(b => (b.name || b.id || '').toLowerCase() === (id || '').toLowerCase());
     return found ? found.name : id;
   };
 
@@ -272,15 +317,16 @@ export function VideoGallery({
     return Array.from(set).filter(Boolean);
   }, [masterData, videoChapters]);
 
-  // Auto-select first language
+  // If student already configured their preferences, keep them synced if masterData loads asynchronously
   useEffect(() => {
-    if (languages.length > 0) {
-      if (!selectedLanguage || !languages.some(l => l.toLowerCase() === selectedLanguage.toLowerCase())) {
-        const initial = languages[0];
-        setSelectedLanguage(initial);
-        try { localStorage.setItem('epata_pref_lang', initial); } catch {}
+    try {
+      if (localStorage.getItem('epata_videos_pref_configured') === 'true') {
+        const storedLang = localStorage.getItem('epata_videos_pref_lang');
+        if (storedLang && languages.some(l => l.toLowerCase() === storedLang.toLowerCase())) {
+          if (!selectedLanguage) setSelectedLanguage(storedLang);
+        }
       }
-    }
+    } catch {}
   }, [languages, selectedLanguage]);
 
   // Extract available subjects for selectedLanguage
@@ -302,18 +348,17 @@ export function VideoGallery({
     return Array.from(set).filter(Boolean);
   }, [masterData, videoChapters, selectedLanguage]);
 
-  // Auto-select first subject
+  // If student already configured their preferences, keep them synced if masterData loads asynchronously
   useEffect(() => {
-    if (subjects.length > 0) {
-      if (!selectedSubject || !subjects.some(s => s.toLowerCase() === selectedSubject.toLowerCase())) {
-        const initial = subjects[0];
-        setSelectedSubject(initial);
-        try { localStorage.setItem('epata_pref_subject', initial); } catch {}
+    try {
+      if (localStorage.getItem('epata_videos_pref_configured') === 'true' && selectedLanguage) {
+        const storedSub = localStorage.getItem('epata_videos_pref_subject');
+        if (storedSub && (storedSub.toLowerCase() === 'all' || subjects.some(s => s.toLowerCase() === storedSub.toLowerCase()))) {
+          if (!selectedSubject) setSelectedSubject(storedSub);
+        }
       }
-    } else if (subjects.length === 0) {
-      setSelectedSubject('');
-    }
-  }, [subjects, selectedSubject]);
+    } catch {}
+  }, [subjects, selectedLanguage, selectedSubject]);
 
   // Extract available batches for selectedLanguage + selectedSubject
   const batches = useMemo(() => {
@@ -329,11 +374,11 @@ export function VideoGallery({
           const bLang = b.language || '';
           const bSub = b.subject || '';
           const langMatch = isLanguageMatch(bLang, curLang);
-          const subMatch = isSubjectMatch(bSub, curSub);
+          const subMatch = curSub === 'all' || isSubjectMatch(bSub, curSub);
 
           const isUsedInChapters = videoChapters.some(c => 
             (c.language || c.lang || '').trim().toLowerCase() === curLang &&
-            (c.subject || '').trim().toLowerCase() === curSub &&
+            (curSub === 'all' || (c.subject || '').trim().toLowerCase() === curSub) &&
             (c.batch || '').trim().toLowerCase() === (b.name || b.id || '').trim().toLowerCase()
           );
 
@@ -345,7 +390,7 @@ export function VideoGallery({
     videoChapters
       .filter(c => 
         (c.language || c.lang || '').trim().toLowerCase() === curLang &&
-        (c.subject || '').trim().toLowerCase() === curSub
+        (curSub === 'all' || (c.subject || '').trim().toLowerCase() === curSub)
       )
       .forEach(c => {
         const b = (c.batch || '').trim();
@@ -354,40 +399,55 @@ export function VideoGallery({
     return Array.from(set).filter(Boolean);
   }, [masterData, videoChapters, selectedLanguage, selectedSubject]);
 
-  // Auto-select first batch
+  // If student already configured their preferences, keep them synced if masterData loads asynchronously
   useEffect(() => {
-    if (batches.length > 0) {
-      if (!selectedBatch || !batches.some(b => b.toLowerCase() === selectedBatch.toLowerCase())) {
-        const initial = batches[0];
-        setSelectedBatch(initial);
-        try { localStorage.setItem('epata_pref_batch', initial); } catch {}
+    try {
+      if (localStorage.getItem('epata_videos_pref_configured') === 'true' && selectedLanguage && selectedSubject) {
+        const storedBatch = localStorage.getItem('epata_videos_pref_batch');
+        if (storedBatch && (storedBatch.toLowerCase() === 'all' || batches.some(b => b.toLowerCase() === storedBatch.toLowerCase()))) {
+          if (!selectedBatch) setSelectedBatch(storedBatch);
+        }
       }
-    } else if (batches.length === 0) {
-      setSelectedBatch('');
-    }
-  }, [batches, selectedBatch]);
+    } catch {}
+  }, [batches, selectedLanguage, selectedSubject, selectedBatch]);
 
   // Handlers for changing category selections
   const handleLanguageChange = (lang) => {
     setSelectedLanguage(lang);
-    try { localStorage.setItem('epata_pref_lang', lang); } catch {}
+    setSelectedSubject('');
+    setSelectedBatch('');
+    setSelectedTopic('all');
+    setSelectedSubTopic('all');
   };
 
   const handleSubjectChange = (sub) => {
     setSelectedSubject(sub);
-    try { localStorage.setItem('epata_pref_subject', sub); } catch {}
+    setSelectedBatch('');
+    setSelectedTopic('all');
+    setSelectedSubTopic('all');
   };
 
   const handleBatchChange = (batch) => {
     setSelectedBatch(batch);
-    try { localStorage.setItem('epata_pref_batch', batch); } catch {}
+    setSelectedTopic('all');
+    setSelectedSubTopic('all');
+  };
+
+  const handleDoneFilters = () => {
+    if (!selectedLanguage || !selectedSubject || !selectedBatch) return;
+    try {
+      localStorage.setItem('epata_videos_pref_configured', 'true');
+      localStorage.setItem('epata_videos_pref_lang', selectedLanguage);
+      localStorage.setItem('epata_videos_pref_subject', selectedSubject);
+      localStorage.setItem('epata_videos_pref_batch', selectedBatch);
+    } catch {}
     setIsFilterExpanded(false);
   };
 
   // Video chapters for currently selected category
   const currentCategoryVideos = useMemo(() => {
     if (!selectedLanguage || !selectedSubject || !selectedBatch) {
-      return videoChapters;
+      return [];
     }
     const targetLang = selectedLanguage.toLowerCase().trim();
     const targetSub = selectedSubject.toLowerCase().trim();
@@ -397,9 +457,76 @@ export function VideoGallery({
       const cLang = (c.language || c.lang || '').trim().toLowerCase();
       const cSub = (c.subject || '').trim().toLowerCase();
       const cBatch = (c.batch || '').trim().toLowerCase();
-      return cLang === targetLang && cSub === targetSub && cBatch === targetBatch;
+
+      const langMatch = cLang === targetLang;
+      const subMatch = targetSub === 'all' || cSub === targetSub;
+      const batchMatch = targetBatch === 'all' || cBatch === targetBatch;
+
+      return langMatch && subMatch && batchMatch;
     });
   }, [videoChapters, selectedLanguage, selectedSubject, selectedBatch]);
+
+  // Extract available topics for current category's video lectures (ordered by masterData sort_order)
+  const availableTopics = useMemo(() => {
+    const topics = new Set();
+    currentCategoryVideos.forEach(c => {
+      const t = (c.topic || '').trim();
+      if (t) topics.add(t);
+    });
+    const topicList = Array.from(topics);
+    const orderMap = new Map();
+    (masterData?.topics || []).forEach((t, idx) => {
+      const ord = t.sort_order !== undefined && t.sort_order !== null ? t.sort_order : idx;
+      if (t.name) orderMap.set(t.name.toLowerCase(), ord);
+      if (t.id) orderMap.set(t.id.toLowerCase(), ord);
+    });
+    return topicList.sort((a, b) => {
+      const ordA = orderMap.has(a.toLowerCase()) ? orderMap.get(a.toLowerCase()) : 9999;
+      const ordB = orderMap.has(b.toLowerCase()) ? orderMap.get(b.toLowerCase()) : 9999;
+      if (ordA !== ordB) return ordA - ordB;
+      return a.localeCompare(b);
+    });
+  }, [currentCategoryVideos, masterData]);
+
+  // Extract available cascading sub-topics for selectedTopic (ordered by masterData sort_order)
+  const availableSubTopics = useMemo(() => {
+    if (selectedTopic === 'all') return [];
+    const subTopics = new Set();
+    currentCategoryVideos.forEach(c => {
+      const t = (c.topic || '').trim();
+      const st = (c.sub_topic || '').trim();
+      if (t.toLowerCase() === selectedTopic.toLowerCase() && st) {
+        subTopics.add(st);
+      }
+    });
+    const subTopicList = Array.from(subTopics);
+    const orderMap = new Map();
+    (masterData?.sub_topics || []).forEach((st, idx) => {
+      const parent = (st.topic_id || '').toLowerCase();
+      if (parent === selectedTopic.toLowerCase()) {
+        const ord = st.sort_order !== undefined && st.sort_order !== null ? st.sort_order : idx;
+        if (st.name) orderMap.set(st.name.toLowerCase(), ord);
+        if (st.id) orderMap.set(st.id.toLowerCase(), ord);
+      }
+    });
+    return subTopicList.sort((a, b) => {
+      const ordA = orderMap.has(a.toLowerCase()) ? orderMap.get(a.toLowerCase()) : 9999;
+      const ordB = orderMap.has(b.toLowerCase()) ? orderMap.get(b.toLowerCase()) : 9999;
+      if (ordA !== ordB) return ordA - ordB;
+      return a.localeCompare(b);
+    });
+  }, [currentCategoryVideos, selectedTopic, masterData]);
+
+  // Filtered video chapters for current category + topic + sub_topic
+  const displayedVideos = useMemo(() => {
+    return currentCategoryVideos.filter(c => {
+      const t = (c.topic || '').trim().toLowerCase();
+      const st = (c.sub_topic || '').trim().toLowerCase();
+      const matchTopic = selectedTopic === 'all' || t === selectedTopic.toLowerCase();
+      const matchSubTopic = selectedSubTopic === 'all' || st === selectedSubTopic.toLowerCase();
+      return matchTopic && matchSubTopic;
+    });
+  }, [currentCategoryVideos, selectedTopic, selectedSubTopic]);
 
   // Universal instant search across all video lessons
   const searchResults = useMemo(() => {
@@ -410,7 +537,9 @@ export function VideoGallery({
       const title = (c.title || '').toLowerCase();
       const sub = (c.subject || '').toLowerCase();
       const batch = (c.batch || '').toLowerCase();
-      return chapterCode.includes(q) || title.includes(q) || sub.includes(q) || batch.includes(q);
+      const topic = (c.topic || '').toLowerCase();
+      const subTopic = (c.sub_topic || '').toLowerCase();
+      return chapterCode.includes(q) || title.includes(q) || sub.includes(q) || batch.includes(q) || topic.includes(q) || subTopic.includes(q);
     });
   }, [videoChapters, searchQuery]);
 
@@ -440,44 +569,6 @@ export function VideoGallery({
       }}
     >
       <div className="video-gallery-container">
-        
-        {/* Top Navigation Header */}
-        <div className="video-gallery-top-bar">
-          <button 
-            type="button" 
-            className="video-nav-btn secondary" 
-            onClick={onGoHome}
-            title="Home"
-          >
-            <Home size={15} />
-            <span>Home</span>
-          </button>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            {onOpenLive && (
-              <button 
-                type="button" 
-                className="video-nav-btn secondary" 
-                onClick={onOpenLive}
-                title="Live Classes on Google Meet"
-              >
-                <Video size={15} />
-                <span>Live</span>
-              </button>
-            )}
-
-            <button 
-              type="button" 
-              className="video-nav-btn" 
-              onClick={onBackToLibrary}
-              title="Notes"
-            >
-              <BookOpen size={15} />
-              <span>Notes</span>
-            </button>
-          </div>
-        </div>
-
         {/* Header Branding */}
         <div className="library-header" style={{ marginBottom: '1.5rem' }}>
           <div className="library-icon video-red-icon">
@@ -568,17 +659,14 @@ export function VideoGallery({
                 >
                   <div className="compact-filter-tags">
                     <span className="compact-tag-item">
-                      <Globe size={13} className="compact-tag-icon" />
                       <span>{getLanguageName(selectedLanguage)}</span>
                     </span>
                     <span className="compact-tag-dot">•</span>
                     <span className="compact-tag-item">
-                      <GraduationCap size={13} className="compact-tag-icon" />
                       <span>{getSubjectName(selectedSubject)}</span>
                     </span>
                     <span className="compact-tag-dot">•</span>
                     <span className="compact-tag-item">
-                      <Calendar size={13} className="compact-tag-icon" />
                       <span>{getBatchName(selectedBatch)}</span>
                     </span>
                   </div>
@@ -602,17 +690,16 @@ export function VideoGallery({
                     <SlidersHorizontal size={15} color="#e50914" />
                     <span>Select Study Category</span>
                   </div>
-                  {selectedLanguage && selectedSubject && selectedBatch && (
-                    <button 
-                      type="button" 
-                      className="btn-filter-done"
-                      onClick={() => setIsFilterExpanded(false)}
-                      title="Apply Selection & Collapse Filters"
-                    >
-                      <Check size={14} strokeWidth={2.5} />
-                      <span>Done</span>
-                    </button>
-                  )}
+                  <button 
+                    type="button" 
+                    className="btn-filter-done"
+                    disabled={!selectedLanguage || !selectedSubject || !selectedBatch}
+                    onClick={handleDoneFilters}
+                    title={(!selectedLanguage || !selectedSubject || !selectedBatch) ? "Please select Language, Subject, and Batch first" : "Apply Selection & Save"}
+                  >
+                    <Check size={14} strokeWidth={2.5} />
+                    <span>Done</span>
+                  </button>
                 </div>
 
                 {/* Step 1: Language */}
@@ -646,7 +733,7 @@ export function VideoGallery({
                 </div>
 
                 {/* Step 2: Subject */}
-                <div className={`filter-group ${subjects.length === 0 ? 'disabled' : ''}`}>
+                <div className={`filter-group ${!selectedLanguage ? 'disabled' : ''}`}>
                   <div className="filter-label">
                     <span className={`step-num ${selectedSubject ? 'completed' : (selectedLanguage ? 'active' : '')}`}>
                       {selectedSubject ? <Check size={13} strokeWidth={3} /> : '2'}
@@ -657,22 +744,33 @@ export function VideoGallery({
                     )}
                   </div>
                   <div className="selection-chips">
-                    {subjects.length > 0 ? (
-                      subjects.map(sub => {
-                        const isSelected = sub.toLowerCase() === selectedSubject.toLowerCase();
-                        return (
-                          <button
-                            key={sub}
-                            type="button"
-                            className={`select-chip ${isSelected ? 'active' : ''}`}
-                            onClick={() => handleSubjectChange(sub)}
-                          >
-                            <GraduationCap size={15} className="chip-icon" />
-                            <span>{getSubjectName(sub)}</span>
-                            {isSelected && <span className="chip-check-dot">✓</span>}
-                          </button>
-                        );
-                      })
+                    {selectedLanguage ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`select-chip ${selectedSubject === 'all' ? 'active' : ''}`}
+                          onClick={() => handleSubjectChange('all')}
+                        >
+                          <GraduationCap size={15} className="chip-icon" />
+                          <span>ALL</span>
+                          {selectedSubject === 'all' && <span className="chip-check-dot">✓</span>}
+                        </button>
+                        {subjects.map(sub => {
+                          const isSelected = sub.toLowerCase() === (selectedSubject || '').toLowerCase();
+                          return (
+                            <button
+                              key={sub}
+                              type="button"
+                              className={`select-chip ${isSelected ? 'active' : ''}`}
+                              onClick={() => handleSubjectChange(sub)}
+                            >
+                              <GraduationCap size={15} className="chip-icon" />
+                              <span>{getSubjectName(sub)}</span>
+                              {isSelected && <span className="chip-check-dot">✓</span>}
+                            </button>
+                          );
+                        })}
+                      </>
                     ) : (
                       <div className="no-options-hint">Please select a language first to view subjects</div>
                     )}
@@ -680,7 +778,7 @@ export function VideoGallery({
                 </div>
 
                 {/* Step 3: Batch */}
-                <div className={`filter-group ${batches.length === 0 ? 'disabled' : ''}`}>
+                <div className={`filter-group ${!selectedSubject ? 'disabled' : ''}`}>
                   <div className="filter-label">
                     <span className={`step-num ${selectedBatch ? 'completed' : (selectedSubject ? 'active' : '')}`}>
                       {selectedBatch ? <Check size={13} strokeWidth={3} /> : '3'}
@@ -691,22 +789,33 @@ export function VideoGallery({
                     )}
                   </div>
                   <div className="selection-chips">
-                    {batches.length > 0 ? (
-                      batches.map(batch => {
-                        const isSelected = batch.toLowerCase() === selectedBatch.toLowerCase();
-                        return (
-                          <button
-                            key={batch}
-                            type="button"
-                            className={`select-chip ${isSelected ? 'active' : ''}`}
-                            onClick={() => handleBatchChange(batch)}
-                          >
-                            <Calendar size={15} className="chip-icon" />
-                            <span>{getBatchName(batch)}</span>
-                            {isSelected && <span className="chip-check-dot">✓</span>}
-                          </button>
-                        );
-                      })
+                    {selectedSubject ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`select-chip ${selectedBatch === 'all' ? 'active' : ''}`}
+                          onClick={() => handleBatchChange('all')}
+                        >
+                          <Calendar size={15} className="chip-icon" />
+                          <span>ALL</span>
+                          {selectedBatch === 'all' && <span className="chip-check-dot">✓</span>}
+                        </button>
+                        {batches.map(batch => {
+                          const isSelected = batch.toLowerCase() === (selectedBatch || '').toLowerCase();
+                          return (
+                            <button
+                              key={batch}
+                              type="button"
+                              className={`select-chip ${isSelected ? 'active' : ''}`}
+                              onClick={() => handleBatchChange(batch)}
+                            >
+                              <Calendar size={15} className="chip-icon" />
+                              <span>{getBatchName(batch)}</span>
+                              {isSelected && <span className="chip-check-dot">✓</span>}
+                            </button>
+                          );
+                        })}
+                      </>
                     ) : (
                       <div className="no-options-hint">Please select a subject first to view available batches</div>
                     )}
@@ -719,14 +828,110 @@ export function VideoGallery({
             <div className="library-chapters-section">
               <div className="chapters-section-header">
                 <h2 className="chapters-section-title">Available Video Lectures</h2>
-                <span className="chapters-count-badge">
-                  {currentCategoryVideos.length} {currentCategoryVideos.length === 1 ? 'Video' : 'Videos'}
-                </span>
+                {selectedLanguage && selectedSubject && selectedBatch && (
+                  <span className="chapters-count-badge">
+                    {displayedVideos.length} {displayedVideos.length === 1 ? 'Video' : 'Videos'}
+                  </span>
+                )}
               </div>
 
-              {currentCategoryVideos.length > 0 ? (
+              {/* Topic & Sub-Topic Filter Bar (Only shown when category has categorized topics) */}
+              {availableTopics.length > 0 && (
+                <div className="topic-navigation-bar" style={{
+                  background: 'var(--card-bg, #ffffff)',
+                  border: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
+                  borderRadius: 14,
+                  padding: '0.85rem 1.1rem',
+                  marginBottom: '1rem',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
+                }}>
+                  {/* Topic Chips */}
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)', marginRight: 4 }}>
+                      🏷️ Topic:
+                    </span>
+
+                    <button
+                      type="button"
+                      className={`select-chip ${selectedTopic === 'all' ? 'active' : ''}`}
+                      onClick={() => {
+                        setSelectedTopic('all');
+                        setSelectedSubTopic('all');
+                      }}
+                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.82rem', borderRadius: 20 }}
+                    >
+                      <span>All Topics</span>
+                      {selectedTopic === 'all' && <span className="chip-check-dot">✓</span>}
+                    </button>
+
+                    {availableTopics.map(top => {
+                      const isSel = selectedTopic.toLowerCase() === top.toLowerCase();
+                      return (
+                        <button
+                          key={top}
+                          type="button"
+                          className={`select-chip ${isSel ? 'active' : ''}`}
+                          onClick={() => {
+                            setSelectedTopic(top);
+                            setSelectedSubTopic('all');
+                          }}
+                          style={{ padding: '0.35rem 0.75rem', fontSize: '0.82rem', borderRadius: 20 }}
+                        >
+                          <span>{top}</span>
+                          {isSel && <span className="chip-check-dot">✓</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Cascading Sub-Topic Chips */}
+                  {selectedTopic !== 'all' && availableSubTopics.length > 0 && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.4rem',
+                      marginTop: '0.65rem',
+                      paddingTop: '0.65rem',
+                      borderTop: '1px dashed var(--border-subtle, rgba(0,0,0,0.08))'
+                    }}>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginRight: 4 }}>
+                        ↳ Sub-Topic:
+                      </span>
+
+                      <button
+                        type="button"
+                        className={`select-chip ${selectedSubTopic === 'all' ? 'active' : ''}`}
+                        onClick={() => setSelectedSubTopic('all')}
+                        style={{ padding: '0.28rem 0.65rem', fontSize: '0.78rem', borderRadius: 16 }}
+                      >
+                        <span>All</span>
+                        {selectedSubTopic === 'all' && <span className="chip-check-dot">✓</span>}
+                      </button>
+
+                      {availableSubTopics.map(subTop => {
+                        const isSubSel = selectedSubTopic.toLowerCase() === subTop.toLowerCase();
+                        return (
+                          <button
+                            key={subTop}
+                            type="button"
+                            className={`select-chip ${isSubSel ? 'active' : ''}`}
+                            onClick={() => setSelectedSubTopic(subTop)}
+                            style={{ padding: '0.28rem 0.65rem', fontSize: '0.78rem', borderRadius: 16 }}
+                          >
+                            <span>{subTop}</span>
+                            {isSubSel && <span className="chip-check-dot">✓</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {displayedVideos.length > 0 ? (
                 <div className="video-cards-grid">
-                  {currentCategoryVideos.map((chapter) => (
+                  {displayedVideos.map((chapter) => (
                     <VideoCardItem
                       key={`${chapter.chapter}_${chapter.language}_${chapter.batch}`}
                       chapter={chapter}
@@ -737,6 +942,16 @@ export function VideoGallery({
                       exportingId={exportingId}
                     />
                   ))}
+                </div>
+              ) : (!selectedLanguage || !selectedSubject || !selectedBatch) ? (
+                <div className="video-empty-card" style={{ padding: '3rem 1.5rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>🎬</div>
+                  <h3 className="video-empty-title" style={{ marginBottom: '0.5rem' }}>
+                    Select Your Study Category
+                  </h3>
+                  <p className="video-empty-desc" style={{ maxWidth: '440px', margin: '0 auto', lineHeight: 1.5 }}>
+                    Please choose your <strong>Language</strong>, <strong>Subject</strong>, and <strong>Batch</strong> from the options above, then click <strong>Done</strong> to view available video lectures.
+                  </p>
                 </div>
               ) : (
                 <div className="video-empty-card">

@@ -1,29 +1,32 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { X, ExternalLink, RotateCcw, CheckCircle2 } from 'lucide-react';
+import { X, ExternalLink, RotateCcw, CheckCircle2, Scissors, Play, Maximize2 } from 'lucide-react';
 import { YoutubeIcon } from './YoutubeIcon';
 import { videoProgressService } from '../../services/videoProgressService';
+import { parseTimeToSeconds, formatSecondsToTime, formatClipDuration, extractYouTubeId } from '../../utils/timeUtils';
 
-/**
- * Extract YouTube Video ID and initial embed metadata
- */
-export function getYouTubeMeta(url) {
-  if (!url || typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  const ytRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/;
-  const match = trimmed.match(ytRegex);
-  if (match && match[1]) {
-    return { videoId: match[1] };
-  }
-  return null;
-}
-
-export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
+export function VideoModal({ 
+  isOpen, 
+  onClose, 
+  chapter, 
+  videoUrl, 
+  startTime = 0, 
+  endTime = 0, 
+  isClip = false,
+  title: customTitle = ''
+}) {
   const targetUrl = videoUrl || chapter?.video_url || chapter?.youtube_url || '';
-  const ytMeta = getYouTubeMeta(targetUrl);
-  const videoKey = ytMeta?.videoId || chapter?.chapter || targetUrl;
+  const videoId = extractYouTubeId(targetUrl);
+  const videoKey = videoId || chapter?.chapter || targetUrl;
+
+  const startSec = parseTimeToSeconds(startTime);
+  const endSec = parseTimeToSeconds(endTime);
+  const hasClipBounds = isClip || (startSec > 0 || endSec > 0);
 
   const [resumedTime, setResumedTime] = useState(0);
   const [showResumeBanner, setShowResumeBanner] = useState(false);
+  const [clipFinished, setClipFinished] = useState(false);
+  const [unlimitedWatch, setUnlimitedWatch] = useState(false);
+
   const playerRef = useRef(null);
   const intervalRef = useRef(null);
   const containerId = useRef(`yt_player_${Math.random().toString(36).substring(2, 9)}`);
@@ -45,8 +48,9 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
     }
   }, []);
 
-  // Save progress helper
+  // Save progress helper (only for normal chapter lessons, not brief clips)
   const recordCurrentProgress = useCallback(() => {
+    if (hasClipBounds) return;
     if (playerRef.current && typeof playerRef.current.getCurrentTime === 'function') {
       try {
         const currentTime = playerRef.current.getCurrentTime();
@@ -54,11 +58,9 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
         if (currentTime > 0) {
           videoProgressService.saveProgress(videoKey, currentTime, duration);
         }
-      } catch (err) {
-        // Player might be unmounted
-      }
+      } catch (err) {}
     }
-  }, [videoKey]);
+  }, [videoKey, hasClipBounds]);
 
   // Initialize Player when modal opens
   useEffect(() => {
@@ -73,43 +75,68 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
     document.addEventListener('keydown', handleKeyDown);
     document.body.style.overflow = 'hidden';
     document.body.classList.add('video-modal-open');
+    setClipFinished(false);
+    setUnlimitedWatch(false);
 
-    // Check saved progress
-    const saved = videoProgressService.getProgress(videoKey);
-    const startSec = (saved && !saved.isCompleted && saved.currentTime > 5) ? Math.floor(saved.currentTime) : 0;
-    
-    if (startSec > 5) {
-      setResumedTime(startSec);
-      setShowResumeBanner(true);
-    } else {
+    let initialStart = 0;
+    if (hasClipBounds && startSec > 0) {
+      initialStart = startSec;
       setShowResumeBanner(false);
-      setResumedTime(0);
+    } else {
+      const saved = videoProgressService.getProgress(videoKey);
+      const savedSec = (saved && !saved.isCompleted && saved.currentTime > 5) ? Math.floor(saved.currentTime) : 0;
+      if (savedSec > 5) {
+        setResumedTime(savedSec);
+        setShowResumeBanner(true);
+        initialStart = savedSec;
+      } else {
+        setShowResumeBanner(false);
+        setResumedTime(0);
+      }
     }
 
     const initPlayer = () => {
-      if (!ytMeta?.videoId) return;
+      if (!videoId) return;
 
       if (window.YT && window.YT.Player) {
-        // Cleanup existing
         if (playerRef.current && typeof playerRef.current.destroy === 'function') {
           playerRef.current.destroy();
         }
 
+        const playerVars = {
+          autoplay: 1,
+          start: initialStart,
+          rel: 0,
+          modestbranding: 1,
+          enablejsapi: 1
+        };
+
+        if (endSec > startSec && !unlimitedWatch) {
+          playerVars.end = endSec;
+        }
+
         playerRef.current = new window.YT.Player(containerId.current, {
-          videoId: ytMeta.videoId,
-          playerVars: {
-            autoplay: 1,
-            start: startSec,
-            rel: 0,
-            modestbranding: 1,
-            enablejsapi: 1
-          },
+          videoId,
+          playerVars,
           events: {
             onStateChange: (event) => {
               // 1 = PLAYING
               if (event.data === 1) {
                 if (!intervalRef.current) {
-                  intervalRef.current = setInterval(recordCurrentProgress, 2000);
+                  intervalRef.current = setInterval(() => {
+                    recordCurrentProgress();
+
+                    // Check if clip has reached endSec
+                    if (hasClipBounds && endSec > startSec && !unlimitedWatch && playerRef.current) {
+                      try {
+                        const cur = playerRef.current.getCurrentTime();
+                        if (cur >= endSec) {
+                          playerRef.current.pauseVideo();
+                          setClipFinished(true);
+                        }
+                      } catch (e) {}
+                    }
+                  }, 1000);
                 }
               } else {
                 if (intervalRef.current) {
@@ -118,9 +145,12 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
                 }
                 recordCurrentProgress();
               }
+
               // 0 = ENDED
               if (event.data === 0) {
-                if (playerRef.current) {
+                if (hasClipBounds && endSec > 0) {
+                  setClipFinished(true);
+                } else if (playerRef.current) {
                   const duration = playerRef.current.getDuration();
                   videoProgressService.saveProgress(videoKey, duration, duration);
                 }
@@ -132,8 +162,7 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
     };
 
     if (window.YT && window.YT.Player) {
-      // Small timeout to ensure DOM container is mounted
-      setTimeout(initPlayer, 50);
+      setTimeout(initPlayer, 60);
     } else {
       window.onYouTubeIframeAPIReady = initPlayer;
     }
@@ -154,13 +183,23 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
       document.body.style.overflow = '';
       document.body.classList.remove('video-modal-open');
     };
-  }, [isOpen, targetUrl, ytMeta?.videoId, videoKey, handleKeyDown, recordCurrentProgress]);
+  }, [isOpen, targetUrl, videoId, videoKey, startSec, endSec, hasClipBounds, unlimitedWatch, handleKeyDown, recordCurrentProgress]);
 
   const handleRestart = () => {
     if (playerRef.current && typeof playerRef.current.seekTo === 'function') {
-      playerRef.current.seekTo(0, true);
-      videoProgressService.saveProgress(videoKey, 0, playerRef.current.getDuration?.() || 0);
+      const seekTarget = hasClipBounds ? startSec : 0;
+      playerRef.current.seekTo(seekTarget, true);
+      playerRef.current.playVideo?.();
+      setClipFinished(false);
       setShowResumeBanner(false);
+    }
+  };
+
+  const handleContinueFullVideo = () => {
+    setUnlimitedWatch(true);
+    setClipFinished(false);
+    if (playerRef.current && typeof playerRef.current.playVideo === 'function') {
+      playerRef.current.playVideo();
     }
   };
 
@@ -171,9 +210,25 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
 
   if (!isOpen || !targetUrl) return null;
 
-  const displayTitle = chapter?.title 
+  const displayTitle = customTitle || (chapter?.title 
     ? `${chapter.chapter ? chapter.chapter + ': ' : ''}${chapter.title}` 
-    : (chapter?.chapter || 'Video Lesson');
+    : (chapter?.chapter || 'Video Lesson'));
+
+  // Build external URL with timestamp parameter
+  let externalLink = targetUrl;
+  if (startSec > 0) {
+    const sep = targetUrl.includes('?') ? '&' : '?';
+    externalLink = `${targetUrl}${sep}t=${startSec}s`;
+  }
+
+  // Fallback iframe source with clip params if API not ready
+  let iframeFallbackSrc = targetUrl;
+  if (videoId) {
+    let queryParams = [`autoplay=1`];
+    if (startSec > 0) queryParams.push(`start=${startSec}`);
+    if (endSec > startSec && !unlimitedWatch) queryParams.push(`end=${endSec}`);
+    iframeFallbackSrc = `https://www.youtube-nocookie.com/embed/${videoId}?${queryParams.join('&')}`;
+  }
 
   return (
     <div className="video-modal-overlay" onClick={handleModalClose} role="dialog" aria-modal="true" aria-label={displayTitle}>
@@ -181,9 +236,18 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
         {/* Top Header Bar */}
         <div className="video-modal-header">
           <div className="video-modal-title-group">
-            <div className="video-modal-badge">
-              <YoutubeIcon size={16} color="#ff0000" />
-              <span>Video Lesson</span>
+            <div className={`video-modal-badge ${hasClipBounds ? 'clip-badge' : ''}`}>
+              {hasClipBounds ? (
+                <>
+                  <Scissors size={15} color="#e11d48" />
+                  <span>Q&A Video Clip</span>
+                </>
+              ) : (
+                <>
+                  <YoutubeIcon size={16} color="#ff0000" />
+                  <span>Video Lesson</span>
+                </>
+              )}
             </div>
             <div className="video-modal-title" title={displayTitle}>
               {displayTitle}
@@ -191,9 +255,14 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
           </div>
 
           <div className="video-modal-actions">
+            {hasClipBounds && endSec > startSec && (
+              <div className="video-modal-time-tag" title="Video Clip Duration">
+                ⏱️ {formatSecondsToTime(startSec)} - {formatSecondsToTime(endSec)} ({formatClipDuration(startSec, endSec)})
+              </div>
+            )}
             {targetUrl && (
               <a
-                href={targetUrl}
+                href={externalLink}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="video-modal-action-btn"
@@ -225,7 +294,7 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
               type="button" 
               className="btn-restart-video"
               onClick={handleRestart}
-              title="Restart video from 00:00"
+              title="Restart video from beginning"
             >
               <RotateCcw size={13} />
               <span>Start from Beginning</span>
@@ -235,16 +304,41 @@ export function VideoModal({ isOpen, onClose, chapter, videoUrl }) {
 
         {/* 16:9 Video Player Viewport */}
         <div className="video-player-wrapper">
-          {ytMeta?.videoId ? (
+          {videoId ? (
             <div id={containerId.current} className="video-iframe"></div>
           ) : (
             <iframe
-              src={targetUrl}
+              src={iframeFallbackSrc}
               title={displayTitle}
               className="video-iframe"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
               allowFullScreen
             />
+          )}
+
+          {/* Clip Finished Overlay Banner */}
+          {clipFinished && (
+            <div className="video-clip-finished-overlay">
+              <div className="clip-finished-card">
+                <div className="clip-finished-icon">
+                  <Scissors size={32} />
+                </div>
+                <h3 className="clip-finished-title">Question Clip Completed</h3>
+                <p className="clip-finished-desc">
+                  You have finished watching the specific explanation for this question ({formatSecondsToTime(startSec)} - {formatSecondsToTime(endSec)}).
+                </p>
+                <div className="clip-finished-actions">
+                  <button type="button" className="btn-clip-replay" onClick={handleRestart}>
+                    <RotateCcw size={16} />
+                    <span>Replay Clip</span>
+                  </button>
+                  <button type="button" className="btn-clip-continue" onClick={handleContinueFullVideo}>
+                    <Play size={16} />
+                    <span>Continue Full Video</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </div>

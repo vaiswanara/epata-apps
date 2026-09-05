@@ -186,7 +186,7 @@ try {
 
                 $id = $getVal('id') ?: ('live-' . str_pad($rowNum, 2, '0', STR_PAD_LEFT));
                 $title = $getVal('title') ?: 'Live Session';
-                $subject = strtolower($getVal('subject') ?: 'astrology');
+                $subject = strtolower($getVal('subject') ?: 'ast-kn');
                 $language = strtolower($getVal('language') ?: 'kannada');
                 $batch = $getVal('batch') ?: '2025';
                 $dayOfWeek = ucfirst(strtolower($getVal('day_of_week')));
@@ -274,7 +274,7 @@ try {
             $dayOfWeek = ucfirst(strtolower(trim($item['day_of_week'] ?? '')));
 
             $title = trim($item['title']);
-            $subject = strtolower(trim($item['subject'] ?? 'astrology'));
+            $subject = strtolower(trim($item['subject'] ?? 'ast-kn'));
             $language = strtolower(trim($item['language'] ?? 'kannada'));
             $batch = trim($item['batch'] ?? '2025');
             $date = normalizeDateStr(trim($item['date'] ?? ''), $dayOfWeek);

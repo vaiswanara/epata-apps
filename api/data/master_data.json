@@ -3,67 +3,140 @@
         {
             "id": "kannada",
             "name": "Kannada",
+            "sort_order": 0,
             "status": "active"
         },
         {
             "id": "telugu",
             "name": "Telugu",
+            "sort_order": 1,
             "status": "active"
         }
     ],
     "subjects": [
         {
-            "id": "astrology",
-            "name": "Astrology",
+            "id": "ast-kn",
             "language": "kannada",
-            "status": "active"
-        },
-        {
-            "id": "astrology",
             "name": "Astrology",
-            "language": "telugu",
+            "sort_order": 0,
             "status": "active"
         },
         {
-            "id": "psychology",
-            "name": "Psychology",
+            "id": "ast-te",
+            "language": "telugu",
+            "name": "Astrology",
+            "sort_order": 1,
+            "status": "active"
+        },
+        {
+            "id": "ms-kn",
             "language": "kannada",
+            "name": "Psychology",
+            "sort_order": 2,
             "status": "active"
         },
         {
-            "id": "psychology",
-            "name": "Psychology",
+            "id": "ms-te",
             "language": "telugu",
+            "name": "Psychology",
+            "sort_order": 3,
             "status": "active"
         }
     ],
     "batches": [
         {
-            "id": "2025",
-            "name": "2025",
+            "id": "jt2025",
             "language": "telugu",
-            "subject": "astrology",
+            "subject": "ast-te",
+            "name": "2025",
+            "sort_order": 0,
             "status": "active"
         },
         {
-            "id": "2025",
-            "name": "2025",
+            "id": "jk2025",
             "language": "kannada",
-            "subject": "astrology",
+            "subject": "ast-kn",
+            "name": "2025",
+            "sort_order": 1,
+            "status": "active"
+        },
+        {
+            "id": "msk2023",
+            "language": "kannada",
+            "subject": "ms-kn",
+            "name": "2023",
+            "sort_order": 2,
+            "status": "active"
+        },
+        {
+            "id": "mst2025",
+            "language": "telugu",
+            "subject": "ms-te",
+            "name": "2025",
+            "sort_order": 3,
             "status": "active"
         },
         {
             "id": "2023",
-            "name": "2023",
             "language": "kannada",
-            "subject": "psychology",
+            "subject": "ms-kn",
+            "name": "2023",
+            "sort_order": 99,
             "status": "active"
         },
         {
             "id": "2025",
+            "language": "kannada",
+            "subject": "ast-kn",
             "name": "2025",
-            "language": "telugu",
-            "subject": "psychology",
+            "sort_order": 99,
+            "status": "active"
+        }
+    ],
+    "topics": [
+        {
+            "id": "General",
+            "language": "all",
+            "subject": "all",
+            "name": "General",
+            "sort_order": 0,
+            "status": "active"
+        },
+        {
+            "id": "Education",
+            "language": "all",
+            "subject": "all",
+            "name": "Education",
+            "sort_order": 1,
+            "status": "active"
+        }
+    ],
+    "sub_topics": [
+        {
+            "id": "Introduction",
+            "topic_id": "Education",
+            "language": "all",
+            "subject": "astrology",
+            "name": "Introduction",
+            "sort_order": 0,
+            "status": "active"
+        },
+        {
+            "id": "Questions",
+            "topic_id": "Education",
+            "language": "all",
+            "subject": "astrology",
+            "name": "Questions",
+            "sort_order": 1,
+            "status": "active"
+        },
+        {
+            "id": "Practice",
+            "topic_id": "Education",
+            "language": "all",
+            "subject": "astrology",
+            "name": "Practice",
+            "sort_order": 2,
             "status": "active"
         }
     ]

@@ -83,14 +83,25 @@ function getDB() {
 
     initDBSchema($pdo);
 
-    if ($isNew) {
-        migrateFromLegacyFiles($pdo);
-    } else {
-        // Verify if tables have data, if empty, migrate
-        $count = $pdo->query('SELECT COUNT(*) as c FROM chapters')->fetchColumn();
-        if ($count == 0) {
+    $isMigrated = false;
+    try {
+        $stmt = $pdo->query("SELECT value FROM system_settings WHERE key = 'initial_migration_done'");
+        $val = $stmt ? $stmt->fetchColumn() : null;
+        $isMigrated = ($val === '1');
+    } catch (Exception $e) {}
+
+    if (!$isMigrated) {
+        if ($isNew) {
             migrateFromLegacyFiles($pdo);
+        } else {
+            $count = (int)$pdo->query('SELECT COUNT(*) as c FROM chapters')->fetchColumn();
+            if ($count == 0) {
+                migrateFromLegacyFiles($pdo);
+            }
         }
+        try {
+            $pdo->exec("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('initial_migration_done', '1')");
+        } catch (Exception $e) {}
     }
 
     return $pdo;
@@ -98,6 +109,11 @@ function getDB() {
 
 function initDBSchema(PDO $pdo) {
     $pdo->exec("
+        CREATE TABLE IF NOT EXISTS system_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+
         CREATE TABLE IF NOT EXISTS languages (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -131,9 +147,12 @@ function initDBSchema(PDO $pdo) {
             language TEXT NOT NULL,
             subject TEXT NOT NULL,
             batch TEXT NOT NULL,
+            topic TEXT DEFAULT '',
+            sub_topic TEXT DEFAULT '',
             docx_url TEXT DEFAULT '',
             video_url TEXT DEFAULT '',
             external_url TEXT DEFAULT '',
+            transcript_url TEXT DEFAULT '',
             sort_order INTEGER DEFAULT 0,
             status TEXT DEFAULT 'ON',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -160,7 +179,90 @@ function initDBSchema(PDO $pdo) {
             status TEXT DEFAULT 'active',
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
+
+        CREATE TABLE IF NOT EXISTS faqs (
+            id TEXT PRIMARY KEY,
+            question_id TEXT DEFAULT '',
+            language TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            batch TEXT NOT NULL,
+            chapter TEXT DEFAULT '',
+            topic TEXT NOT NULL,
+            sub_topic TEXT DEFAULT '',
+            question TEXT NOT NULL,
+            answer TEXT DEFAULT '',
+            student_name TEXT DEFAULT '',
+            youtube_url TEXT DEFAULT '',
+            start_time TEXT DEFAULT '',
+            end_time TEXT DEFAULT '',
+            docx_url TEXT DEFAULT '',
+            pdf_url TEXT DEFAULT '',
+            external_url TEXT DEFAULT '',
+            external_links TEXT DEFAULT '',
+            sort_order INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS topics (
+            id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            language_id TEXT DEFAULT 'all',
+            subject_id TEXT DEFAULT 'all',
+            sort_order INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            PRIMARY KEY (id, language_id, subject_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS sub_topics (
+            id TEXT NOT NULL,
+            topic_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            language_id TEXT DEFAULT 'all',
+            subject_id TEXT DEFAULT 'all',
+            sort_order INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            PRIMARY KEY (id, topic_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_sub_topics_parent ON sub_topics (topic_id);
     ");
+
+    // Auto-migrate chapters table columns if they do not exist
+    try {
+        $chapCols = $pdo->query("PRAGMA table_info(chapters)")->fetchAll(PDO::FETCH_ASSOC);
+        $chapColNames = array_map(function($c) { return strtolower($c['name']); }, $chapCols);
+        if (!in_array('topic', $chapColNames)) {
+            $pdo->exec("ALTER TABLE chapters ADD COLUMN topic TEXT DEFAULT ''");
+        }
+        if (!in_array('sub_topic', $chapColNames)) {
+            $pdo->exec("ALTER TABLE chapters ADD COLUMN sub_topic TEXT DEFAULT ''");
+        }
+        if (!in_array('transcript_url', $chapColNames)) {
+            $pdo->exec("ALTER TABLE chapters ADD COLUMN transcript_url TEXT DEFAULT ''");
+        }
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_chapters_topic ON chapters (topic, sub_topic);");
+    } catch (Exception $e) {}
+
+    // Auto-migrate faqs table columns if they do not exist
+    try {
+        $cols = $pdo->query("PRAGMA table_info(faqs)")->fetchAll(PDO::FETCH_ASSOC);
+        $colNames = array_map(function($c) { return strtolower($c['name']); }, $cols);
+        if (!in_array('question_id', $colNames)) {
+            $pdo->exec("ALTER TABLE faqs ADD COLUMN question_id TEXT DEFAULT ''");
+        }
+        if (!in_array('external_links', $colNames)) {
+            $pdo->exec("ALTER TABLE faqs ADD COLUMN external_links TEXT DEFAULT ''");
+        }
+    } catch (Exception $e) {}
+
+    try {
+        $topicCount = $pdo->query('SELECT COUNT(*) FROM topics')->fetchColumn();
+        if ($topicCount == 0) {
+            $pdo->exec("INSERT OR IGNORE INTO topics (id, name, language_id, subject_id, sort_order, status) VALUES ('General', 'General', 'all', 'all', 0, 'active')");
+            $pdo->exec("INSERT OR IGNORE INTO sub_topics (id, topic_id, name, language_id, subject_id, sort_order, status) VALUES ('General', 'General', 'General', 'all', 'all', 0, 'active')");
+        }
+    } catch (Exception $e) {}
 }
 
 function migrateFromLegacyFiles(PDO $pdo) {
@@ -201,10 +303,36 @@ function migrateFromLegacyFiles(PDO $pdo) {
                 foreach ($master['batches'] as $idx => $b) {
                     $id = trim($b['id'] ?? '');
                     $lang = strtolower(trim($b['language'] ?? 'kannada'));
-                    $sub = strtolower(trim($b['subject'] ?? 'astrology'));
+                    $sub = strtolower(trim($b['subject'] ?? 'ast-kn'));
                     $name = trim($b['name'] ?? $id);
                     $status = strtolower(trim($b['status'] ?? 'active'));
                     if ($id && $lang && $sub) $stmt->execute([$id, $lang, $sub, $name, $idx, $status]);
+                }
+            }
+            // Topics
+            if (!empty($master['topics'])) {
+                $stmt = $pdo->prepare('INSERT OR REPLACE INTO topics (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
+                foreach ($master['topics'] as $idx => $t) {
+                    $id = trim($t['id'] ?? $t['name'] ?? '');
+                    $name = trim($t['name'] ?? $id);
+                    $lang = strtolower(trim($t['language'] ?? 'all'));
+                    $sub = strtolower(trim($t['subject'] ?? 'all'));
+                    $status = strtolower(trim($t['status'] ?? 'active'));
+                    if ($id) $stmt->execute([$id, $lang, $sub, $name, $idx, $status]);
+                }
+            }
+
+            // Sub-Topics
+            if (!empty($master['sub_topics'])) {
+                $stmt = $pdo->prepare('INSERT OR REPLACE INTO sub_topics (id, topic_id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
+                foreach ($master['sub_topics'] as $idx => $st) {
+                    $id = trim($st['id'] ?? $st['name'] ?? '');
+                    $topicId = trim($st['topic_id'] ?? 'General');
+                    $name = trim($st['name'] ?? $id);
+                    $lang = strtolower(trim($st['language'] ?? 'all'));
+                    $sub = strtolower(trim($st['subject'] ?? 'all'));
+                    $status = strtolower(trim($st['status'] ?? 'active'));
+                    if ($id) $stmt->execute([$id, $topicId, $lang, $sub, $name, $idx, $status]);
                 }
             }
         }
@@ -215,16 +343,18 @@ function migrateFromLegacyFiles(PDO $pdo) {
             $chapters = json_decode(file_get_contents($chaptersFile), true) ?: [];
             if (!empty($chapters)) {
                 $stmt = $pdo->prepare('
-                    INSERT INTO chapters (chapter, title, language, subject, batch, docx_url, video_url, external_url, sort_order, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO chapters (chapter, title, language, subject, batch, topic, sub_topic, docx_url, video_url, external_url, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ');
                 foreach ($chapters as $idx => $c) {
                     $stmt->execute([
                         trim($c['chapter'] ?? ''),
                         trim($c['title'] ?? ''),
                         strtolower(trim($c['language'] ?? 'kannada')),
-                        strtolower(trim($c['subject'] ?? 'astrology')),
+                        strtolower(trim($c['subject'] ?? 'ast-kn')),
                         trim($c['batch'] ?? '2025'),
+                        trim($c['topic'] ?? ''),
+                        trim($c['sub_topic'] ?? ''),
                         trim($c['docx_url'] ?? $c['url'] ?? ''),
                         trim($c['video_url'] ?? ''),
                         trim($c['external_url'] ?? ''),
@@ -253,7 +383,7 @@ function migrateFromLegacyFiles(PDO $pdo) {
                     $stmt->execute([
                         $id,
                         trim($l['title'] ?? ''),
-                        strtolower(trim($l['subject'] ?? 'astrology')),
+                        strtolower(trim($l['subject'] ?? 'ast-kn')),
                         strtolower(trim($l['language'] ?? 'kannada')),
                         trim($l['batch'] ?? '2025'),
                         trim($l['day_of_week'] ?? ''),
@@ -265,6 +395,45 @@ function migrateFromLegacyFiles(PDO $pdo) {
                         trim($l['topic'] ?? ''),
                         $idx,
                         strtolower(trim($l['status'] ?? 'active'))
+                    ]);
+                }
+            }
+        }
+
+        // 4. Migrate FAQs
+        $faqsFile = file_exists($dataDir . '/faqs.json') ? ($dataDir . '/faqs.json') : (__DIR__ . '/data/faqs.json');
+        if (!file_exists($faqsFile) || filesize($faqsFile) < 10) {
+            $distFaqs = dirname(dirname(__DIR__)) . '/dist/api/data/faqs.json';
+            if (file_exists($distFaqs)) $faqsFile = $distFaqs;
+        }
+        if (file_exists($faqsFile)) {
+            $faqsList = json_decode(file_get_contents($faqsFile), true) ?: [];
+            if (!empty($faqsList)) {
+                $stmt = $pdo->prepare('
+                    INSERT OR REPLACE INTO faqs (id, language, subject, batch, chapter, topic, sub_topic, question, answer, student_name, youtube_url, start_time, end_time, docx_url, pdf_url, external_url, sort_order, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                foreach ($faqsList as $idx => $f) {
+                    $id = trim($f['id'] ?? ('faq-' . ($idx + 1)));
+                    $stmt->execute([
+                        $id,
+                        strtolower(trim($f['language'] ?? 'telugu')),
+                        trim($f['subject'] ?? 'General'),
+                        trim($f['batch'] ?? 'General'),
+                        trim($f['chapter'] ?? 'General'),
+                        trim($f['topic'] ?? 'General'),
+                        trim($f['sub_topic'] ?? 'General'),
+                        trim($f['question'] ?? ''),
+                        trim($f['answer'] ?? ''),
+                        trim($f['student_name'] ?? ''),
+                        trim($f['youtube_url'] ?? ''),
+                        trim($f['start_time'] ?? ''),
+                        trim($f['end_time'] ?? ''),
+                        trim($f['docx_url'] ?? ''),
+                        trim($f['pdf_url'] ?? ''),
+                        trim($f['external_url'] ?? ''),
+                        $idx,
+                        strtolower(trim($f['status'] ?? 'active'))
                     ]);
                 }
             }
@@ -293,9 +462,12 @@ function syncSecondaryBackups(PDO $pdo) {
                 'batch' => $c['batch'],
                 'chapter' => $c['chapter'],
                 'title' => $c['title'],
+                'topic' => $c['topic'] ?? '',
+                'sub_topic' => $c['sub_topic'] ?? '',
                 'docx_url' => $c['docx_url'],
                 'video_url' => $c['video_url'],
                 'external_url' => $c['external_url'],
+                'transcript_url' => $c['transcript_url'] ?? '',
                 'status' => $c['status']
             ];
         }, $chapters);
@@ -303,7 +475,7 @@ function syncSecondaryBackups(PDO $pdo) {
         $jsonStr = json_encode($jsonRecords, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
 
         // 2. Format for chapters.csv
-        $headers = ['language', 'subject', 'batch', 'chapter', 'title', 'docx_url', 'video_url', 'external_url', 'status'];
+        $headers = ['language', 'subject', 'batch', 'chapter', 'title', 'topic', 'sub_topic', 'docx_url', 'video_url', 'external_url', 'transcript_url', 'status'];
         $csvLines = [implode(',', $headers)];
         foreach ($jsonRecords as $r) {
             $line = [];
@@ -345,3 +517,32 @@ function syncSecondaryBackups(PDO $pdo) {
         error_log('Secondary backup sync failed: ' . $e->getMessage());
     }
 }
+
+/**
+ * Dump FAQ database records back to faqs.json for backup and static fallback
+ */
+function syncSecondaryFaqBackups(PDO $pdo) {
+    try {
+        $faqs = $pdo->query('SELECT * FROM faqs ORDER BY sort_order ASC, id ASC')->fetchAll();
+        $jsonStr = json_encode($faqs, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+        $targets = [
+            getDataDirectory(),
+            __DIR__ . '/data',
+            dirname(dirname(__DIR__)) . '/api/data',
+            dirname(dirname(__DIR__)) . '/dist/api/data'
+        ];
+
+        $seen = [];
+        foreach ($targets as $t) {
+            $real = realpath($t);
+            if ($real && !isset($seen[$real]) && is_dir($real)) {
+                $seen[$real] = true;
+                @file_put_contents($real . '/faqs.json', $jsonStr, LOCK_EX);
+            }
+        }
+    } catch (Exception $e) {
+        error_log('Secondary FAQ backup sync failed: ' . $e->getMessage());
+    }
+}
+

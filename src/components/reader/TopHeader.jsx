@@ -77,7 +77,7 @@ export function TopHeader({
     <header className={`app-header ${visible ? 'visible' : ''}`}>
       {/* Left: Home / Close Button & 2-row Title */}
       <div className="header-left">
-        <button className="icon-btn" onClick={onClose} title="Return to Notes">
+        <button className="icon-btn" onClick={onClose} title="Close Reader" aria-label="Close Reader">
           <X size={22} />
         </button>
         <div className="header-title-container">

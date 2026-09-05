@@ -1,0 +1,1397 @@
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  Search,
+  Sparkles,
+  Play,
+  ArrowDown,
+  BookOpen,
+  Radio,
+  Tv,
+  Check,
+  X,
+  Globe,
+  GraduationCap,
+  Calendar,
+  SlidersHorizontal
+} from 'lucide-react';
+import { extractYouTubeId } from '../../utils/timeUtils';
+import { isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
+import '../../styles/search.css';
+
+// Vedic dictionary for high-precision transliteration
+const vedicDictionary = {
+  "yoga": "ಯೋಗ", "yOga": "ಯೋಗ", "yooga": "ಯೋಗ",
+  "udyoga": "ಉದ್ಯೋಗ", "udyOga": "ಉದ್ಯೋಗ",
+  "karmayoga": "ಕರ್ಮಯೋಗ", "jnanayoga": "ಜ್ಞಾನಯೋಗ",
+  "sidhanta": "ಸಿದ್ಧಾಂತ", "siddhanta": "ಸಿದ್ಧಾಂತ", "sidhantha": "ಸಿದ್ಧಾಂತ", "siddhantha": "ಸಿದ್ಧಾಂತ",
+  "santhana": "ಸಂತಾನ", "santana": "ಸಂತಾನ", "santhan": "ಸಂತಾನ",
+  "karma": "ಕರ್ಮ", "karmada": "ಕರ್ಮದ", "karmagalu": "ಕರ್ಮಗಳು",
+  "manushya": "ಮನುಷ್ಯ", "manusya": "ಮನುಷ್ಯ",
+  "vichara": "ವಿಚಾರ", "vicharad": "ವಿಚಾರದ",
+  "roga": "ರೋಗ", "rOga": "ರೋಗ", "rogasthana": "ರೋಗಸ್ಥಾನ", "rogasthaana": "ರೋಗಸ್ಥಾನ",
+  "sthana": "ಸ್ಥಾನ", "sthaana": "ಸ್ಥಾನ", "dosha": "ದೋಷ", "dOsha": "ದೋಷ",
+  "shloka": "ಶ್ಲೋಕ", "shlOka": "ಶ್ಲೋಕ", "sloka": "ಶ್ಲೋಕ",
+  "moksha": "ಮೋಕ್ಷ", "mOksha": "ಮೋಕ್ಷ", "loka": "ಲೋಕ", "lOka": "ಲೋಕ",
+  "vivaha": "ವಿವಾಹ", "vidye": "ವಿದ್ಯೆ", "vidya": "ವಿದ್ಯಾ", "papa": "ಪಾಪ",
+  "bheeja": "ಬೀಜ", "beeja": "ಬೀಜ", "bija": "ಬೀಜ",
+  "kshetra": "ಕ್ಷೇತ್ರ", "ksetra": "ಕ್ಷೇತ್ರ", "sputa": "ಸ್ಫುಟ", "sphuta": "ಸ್ಫುಟ",
+  "phala": "ಫಲ", "fala": "ಫಲ", "drishti": "ದೃಷ್ಟಿ", "drushti": "ದೃಷ್ಟಿ", "dristi": "ದೃಷ್ಟಿ",
+  "graha": "ಗ್ರಹ", "grahagalu": "ಗ್ರಹಗಳು", "bhava": "ಭಾವ", "bhavagalu": "ಭಾವಗಳು",
+  "lagna": "ಲಗ್ನ", "rashi": "ರಾಶಿ", "kundali": "ಕುಂಡಲಿ", "kundli": "ಕುಂಡಲಿ",
+  "guru": "ಗುರು", "shukra": "ಶುಕ್ರ", "shani": "ಶನಿ", "rahu": "ರಾಹು", "ketu": "కేతు",
+  "surya": "సూర్య", "chandra": "చంద్ర", "budha": "బుధ", "kuja": "కుజ", "mangala": "మంగళ"
+};
+
+const vowelSigns = {
+  "aa": "ಾ", "AA": "ಾ", "A": "ಾ",
+  "ee": "ೀ", "ii": "ೀ", "II": "ೀ", "I": "ೀ",
+  "oo": "ೂ", "uu": "ೂ", "UU": "ೂ", "U": "ೂ",
+  "ai": "ೈ", "AI": "ೈ", "au": "ೌ", "AU": "ೌ",
+  "EE": "ೇ", "E": "ೇ", "e": "ೆ",
+  "OO": "ೋ", "O": "ೋ", "oo": "ೋ", "o": "ೋ",
+  "a": "", "i": "ಿ", "u": "ು"
+};
+
+const independentVowels = {
+  "aa": "ಆ", "AA": "ಆ", "A": "ಆ",
+  "ee": "ಈ", "ii": "ಈ", "II": "ಈ", "I": "ಈ",
+  "oo": "ಊ", "uu": "ಊ", "UU": "ಊ", "U": "ಊ",
+  "ai": "ఐ", "AI": "ఐ", "au": "ఔ", "AU": "ఔ",
+  "EE": "ಏ", "E": "ಏ", "e": "ಎ",
+  "OO": "ఓ", "O": "ఓ", "oo": "ఓ", "o": "ఓ",
+  "a": "ಅ", "i": "ಇ", "u": "ಉ"
+};
+
+const consonantMap = [
+  ["ksh", "ಕ್ಷ"], ["shh", "ಷ"], ["chh", "ಛ"],
+  ["kh", "ಖ"], ["gh", "ಘ"], ["ch", "ಚ"], ["jh", "ಝ"], ["th", "ತ"],
+  ["dh", "ಧ"], ["ph", "ಫ"], ["bh", "ಭ"], ["sh", "ಶ"], ["gn", "ಜ್ಞ"],
+  ["k", "ಕ"], ["g", "ಗ"], ["c", "ಚ"], ["j", "ಜ"], ["t", "ತ"],
+  ["d", "ದ"], ["n", "ನ"], ["p", "ಪ"], ["b", "ಬ"], ["m", "ಮ"],
+  ["y", "ಯ"], ["r", "ರ"], ["l", "ಲ"], ["v", "ವ"], ["w", "ವ"],
+  ["s", "ಸ"], ["h", "ಹ"]
+];
+
+function transliterateWord(w) {
+  const lower = w.toLowerCase();
+  if (vedicDictionary[lower]) return vedicDictionary[lower];
+
+  let result = "";
+  let i = 0;
+  const n = w.length;
+
+  while (i < n) {
+    if (i === 0 || !/[a-zA-Z]/.test(w[i - 1])) {
+      let matchedVowel = null;
+      for (const v of ["aa", "AA", "ee", "ii", "II", "oo", "uu", "UU", "ai", "AI", "au", "AU", "EE", "OO"]) {
+        if (w.startsWith(v, i)) { matchedVowel = v; break; }
+      }
+      if (!matchedVowel) {
+        for (const v of ["a", "A", "i", "I", "u", "U", "e", "E", "o", "O"]) {
+          if (w.startsWith(v, i)) { matchedVowel = v; break; }
+        }
+      }
+      if (matchedVowel && independentVowels[matchedVowel]) {
+        result += independentVowels[matchedVowel];
+        i += matchedVowel.length;
+        continue;
+      }
+    }
+
+    let matchedConsonant = null;
+    let knBase = null;
+    for (const [rom, kn] of consonantMap) {
+      if (w.toLowerCase().startsWith(rom, i)) {
+        matchedConsonant = rom;
+        knBase = kn;
+        break;
+      }
+    }
+
+    if (matchedConsonant) {
+      i += matchedConsonant.length;
+      let matchedSign = null;
+      for (const v of ["aa", "AA", "ee", "ii", "II", "oo", "uu", "UU", "ai", "AI", "au", "AU", "EE", "OO"]) {
+        if (w.startsWith(v, i)) { matchedSign = v; break; }
+      }
+      if (!matchedSign) {
+        for (const v of ["a", "A", "i", "I", "u", "U", "e", "E", "o", "O"]) {
+          if (w.startsWith(v, i)) { matchedSign = v; break; }
+        }
+      }
+
+      if (matchedSign && vowelSigns[matchedSign] !== undefined) {
+        result += knBase + vowelSigns[matchedSign];
+        i += matchedSign.length;
+      } else {
+        if (i < n && /[a-zA-Z]/.test(w[i])) {
+          result += knBase + "್";
+        } else {
+          result += knBase;
+        }
+      }
+      continue;
+    }
+
+    result += w[i];
+    i++;
+  }
+
+  return result;
+}
+
+function transliterateEnglishToKannada(text) {
+  if (!text) return "";
+  return text.split(/(\s+)/).map(token => {
+    if (!token.trim() || !/^[a-zA-Z]+$/.test(token)) return token;
+    return transliterateWord(token);
+  }).join("");
+}
+
+// Exact Kannada (0x0C80 - 0x0CFF) to Telugu (0x0C00 - 0x0C7F) conversion: subtract 0x80
+function kannadaToTeluguChar(ch) {
+  const code = ch.charCodeAt(0);
+  if (code >= 0x0C80 && code <= 0x0CFF) {
+    return String.fromCharCode(code - 0x80);
+  }
+  return ch;
+}
+
+function kannadaToTelugu(text) {
+  if (!text) return "";
+  let res = "";
+  for (let i = 0; i < text.length; i++) {
+    res += kannadaToTeluguChar(text[i]);
+  }
+  return res;
+}
+
+// Exact Telugu (0x0C00 - 0x0C7F) to Kannada (0x0C80 - 0x0CFF) conversion: add 0x80
+function teluguToKannadaChar(ch) {
+  const code = ch.charCodeAt(0);
+  if (code >= 0x0C00 && code <= 0x0C7F) {
+    return String.fromCharCode(code + 0x80);
+  }
+  return ch;
+}
+
+function teluguToKannada(text) {
+  if (!text) return "";
+  let res = "";
+  for (let i = 0; i < text.length; i++) {
+    res += teluguToKannadaChar(text[i]);
+  }
+  return res;
+}
+
+function isKannadaScript(text) {
+  return /[\u0C80-\u0CFF]/.test(text);
+}
+
+function isTeluguScript(text) {
+  return /[\u0C00-\u0C7F]/.test(text);
+}
+
+function isEnglishScript(text) {
+  return /^[A-Za-z0-9\s\-_.,?!'"()]+$/.test(text);
+}
+
+function resolveBilingualQuery(rawQuery) {
+  const q = rawQuery.trim();
+  if (!q) return { knQuery: "", teQuery: "", original: "" };
+
+  let knQuery = "";
+  let teQuery = "";
+
+  if (isKannadaScript(q)) {
+    knQuery = q;
+    teQuery = kannadaToTelugu(q);
+  } else if (isTeluguScript(q)) {
+    teQuery = q;
+    knQuery = teluguToKannada(q);
+  } else if (isEnglishScript(q)) {
+    knQuery = transliterateEnglishToKannada(q);
+    teQuery = kannadaToTelugu(knQuery);
+  } else {
+    knQuery = q;
+    teQuery = q;
+  }
+
+  return { knQuery, teQuery, original: q };
+}
+
+function normalize(str) {
+  return (str || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase()
+    .trim();
+}
+
+function cleanPunctuation(text) {
+  return (text || "")
+    .replace(/[.,/#!$%^&*;:{}=\-_~()?"'<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function formatTime(ms) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+
+function escapeRegex(string) {
+  return string.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightMatches(text, searchWord) {
+  if (!searchWord || !searchWord.trim()) return text;
+  try {
+    const target = cleanPunctuation(searchWord);
+    const words = target.split(/\s+/).filter(Boolean).map(escapeRegex);
+    if (words.length === 0) return text;
+    const regex = new RegExp(`(${words.join("|")})`, "gi");
+    const parts = text.split(regex);
+    return parts.map((part, i) =>
+      words.some(w => new RegExp(`^${w}$`, "i").test(part)) ? (
+        <span key={i} className="term-highlight">{part}</span>
+      ) : part
+    );
+  } catch {
+    return text;
+  }
+}
+
+export function EpataSearch({ chapters: initialChapters = [], masterData = {}, initialChapter = null, onGoHome, onOpenMenu }) {
+  const [videos, setVideos] = useState([]);
+  const [transcriptsMap, setTranscriptsMap] = useState(new Map());
+  const [allTranscripts, setAllTranscripts] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  // Active Selected Chapter filter
+  const [selectedChapter, setSelectedChapter] = useState(() => {
+    try {
+      return initialChapter?.chapter || new URLSearchParams(window.location.search).get('chapter') || 'all';
+    } catch {
+      return initialChapter?.chapter || 'all';
+    }
+  });
+
+  // Current Video ID for playback
+  const [currentVideoId, setCurrentVideoId] = useState(() => {
+    return initialChapter?.chapter || null;
+  });
+
+  // Category Selection
+  const [selectedLanguage, setSelectedLanguage] = useState(() => {
+    try {
+      return initialChapter?.language || localStorage.getItem('epata_notes_pref_lang') || 'all';
+    } catch { return 'all'; }
+  });
+  const [selectedSubject, setSelectedSubject] = useState(() => {
+    try {
+      return initialChapter?.subject || localStorage.getItem('epata_notes_pref_subject') || 'all';
+    } catch { return 'all'; }
+  });
+  const [selectedBatch, setSelectedBatch] = useState(() => {
+    try {
+      return initialChapter?.batch || localStorage.getItem('epata_notes_pref_batch') || 'all';
+    } catch { return 'all'; }
+  });
+  const [isFilterExpanded, setIsFilterExpanded] = useState(false);
+
+  // Search parameters
+  const [query, setQuery] = useState("");
+  const [searchMode, setSearchMode] = useState("exact"); // 'exact' | 'intelligent'
+
+  // Playback & Live Follow-Along
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isAutoScrollEnabled, setIsAutoScrollEnabled] = useState(true);
+  const [activeSegmentIndex, setActiveSegmentIndex] = useState(-1);
+  const activeSegmentIndexRef = useRef(-1);
+  const [nowPlayingText, setNowPlayingText] = useState('Click "Play from here" on any search match to begin.');
+
+  const playerRef = useRef(null);
+  const playerSlotId = useRef(`epata_yt_${Math.random().toString(36).substring(2, 9)}`);
+  const liveListRef = useRef(null);
+  const transcriptCacheRef = useRef(new Map());
+
+  const capitalize = (str) => {
+    if (!str) return '';
+    return str.charAt(0).toUpperCase() + str.slice(1);
+  };
+
+  // Derive candidate videos directly from chapters table where transcript_url exists
+  const candidateVideos = useMemo(() => {
+    const list = [];
+    (initialChapters || []).forEach(c => {
+      const tUrl = (c.transcript_url || '').trim();
+      if (!tUrl) return;
+      const ytId = extractYouTubeId(c.video_url || c.youtube_url || '') || '';
+      const rawLang = (c.language || 'kannada').toLowerCase();
+
+      list.push({
+        id: c.chapter,
+        code: c.chapter,
+        title: c.title || c.chapter,
+        language: rawLang,
+        subject: (c.subject || 'all').toLowerCase(),
+        batch: (c.batch || 'all').toLowerCase(),
+        chapter: c.chapter,
+        topic: c.topic || '',
+        sub_topic: c.sub_topic || '',
+        video_url: c.video_url || '',
+        youtubeId: ytId,
+        transcript: tUrl
+      });
+    });
+    return list;
+  }, [initialChapters]);
+
+  // Reactive resolution of the currently active video object
+  const activeVideo = useMemo(() => {
+    if (currentVideoId) {
+      const v = videos.find(x => (x.id || '').toLowerCase() === currentVideoId.toLowerCase()) ||
+                candidateVideos.find(x => (x.id || '').toLowerCase() === currentVideoId.toLowerCase());
+      if (v) return v;
+    }
+    if (selectedChapter && selectedChapter !== 'all') {
+      const v = videos.find(x => (x.chapter || '').toLowerCase() === selectedChapter.toLowerCase()) ||
+                candidateVideos.find(x => (x.chapter || '').toLowerCase() === selectedChapter.toLowerCase());
+      if (v) return v;
+    }
+    return videos[0] || candidateVideos[0] || null;
+  }, [currentVideoId, selectedChapter, videos, candidateVideos]);
+
+  // Helper to reliably get segments for any video ID regardless of casing
+  const getSegmentsForVideo = useCallback((vid) => {
+    if (!vid) return [];
+    if (transcriptsMap.has(vid)) return transcriptsMap.get(vid);
+    for (const [k, v] of transcriptsMap.entries()) {
+      if (k.toLowerCase() === vid.toLowerCase()) return v;
+    }
+    return [];
+  }, [transcriptsMap]);
+
+  // Load transcripts for all candidate videos
+  useEffect(() => {
+    let isMounted = true;
+
+    async function loadData() {
+      try {
+        setLoading(true);
+        let vList = candidateVideos;
+
+        // Fallback to static videos.json if chapters haven't loaded yet or are empty
+        if (vList.length === 0) {
+          try {
+            const res = await fetch('./videos.json');
+            if (res.ok) {
+              const staticList = await res.json();
+              if (Array.isArray(staticList)) {
+                vList = staticList.map(v => ({
+                  ...v,
+                  language: (v.language || 'kannada').toLowerCase(),
+                  subject: (v.subject || 'all').toLowerCase(),
+                  batch: (v.batch || 'all').toLowerCase(),
+                  chapter: v.chapter || v.id
+                }));
+              }
+            }
+          } catch (e) {
+            console.warn('Fallback videos.json fetch:', e);
+          }
+        }
+
+        const map = new Map();
+        const all = [];
+
+        for (const v of vList) {
+          const tUrl = v.transcript;
+          if (!tUrl) continue;
+
+          try {
+            let fetchUrl = tUrl.trim();
+            if (!fetchUrl.startsWith('http://') && !fetchUrl.startsWith('https://')) {
+              if (fetchUrl.startsWith('./')) {
+                // leave as is
+              } else if (fetchUrl.startsWith('/')) {
+                fetchUrl = '.' + fetchUrl;
+              } else {
+                fetchUrl = './' + fetchUrl;
+              }
+            }
+
+            let tData = transcriptCacheRef.current.get(fetchUrl);
+            if (!tData) {
+              const tRes = await fetch(fetchUrl);
+              if (!tRes.ok) continue;
+              tData = await tRes.json();
+              transcriptCacheRef.current.set(fetchUrl, tData);
+            }
+
+            const segments = [];
+            if (tData && Array.isArray(tData.events)) {
+              for (const ev of tData.events) {
+                if (!ev || !Array.isArray(ev.segs) || ev.segs.length === 0) continue;
+                let raw = "";
+                for (const s of ev.segs) {
+                  if (s && typeof s.utf8 === "string") raw += s.utf8;
+                }
+                const clean = (raw || "").normalize("NFC").replace(/\s+/g, " ").trim();
+                if (!clean) continue;
+                segments.push({
+                  videoId: v.id,
+                  videoTitle: v.title || v.id,
+                  youtubeId: v.youtubeId,
+                  language: v.language || "kannada",
+                  subject: v.subject || "all",
+                  batch: v.batch || "all",
+                  chapter: v.chapter || v.id,
+                  startMs: Math.max(0, Math.floor(Number(ev.tStartMs) || 0)),
+                  durationMs: Math.max(0, Math.floor(Number(ev.dDurationMs) || 0)),
+                  text: clean,
+                  _normText: clean.toLocaleLowerCase(),
+                  _cleanText: cleanPunctuation(clean)
+                });
+              }
+            }
+
+            segments.sort((a, b) => a.startMs - b.startMs);
+            segments.forEach((s, idx) => { s._indexInVideo = idx; });
+            map.set(v.id, segments);
+            all.push(...segments);
+          } catch (err) {
+            console.warn("Transcript load error for", v.id, err);
+          }
+        }
+
+        if (isMounted) {
+          setVideos(vList);
+          setTranscriptsMap(map);
+          setAllTranscripts(all);
+          setLoading(false);
+        }
+      } catch (err) {
+        console.error("Data load failed", err);
+        if (isMounted) setLoading(false);
+      }
+    }
+
+    loadData();
+    return () => { isMounted = false; };
+  }, [candidateVideos]);
+
+  // Synchronize state whenever initialChapter prop changes
+  useEffect(() => {
+    const targetChapCode = initialChapter?.chapter || new URLSearchParams(window.location.search).get('chapter');
+    if (targetChapCode && targetChapCode !== 'all') {
+      setSelectedChapter(targetChapCode);
+      setCurrentVideoId(targetChapCode);
+
+      const match = (candidateVideos || []).find(c => (c.chapter || '').toLowerCase() === targetChapCode.toLowerCase()) ||
+                    (videos || []).find(v => (v.chapter || '').toLowerCase() === targetChapCode.toLowerCase());
+
+      if (match) {
+        if (match.language) setSelectedLanguage(match.language.toLowerCase());
+        if (match.subject) setSelectedSubject(match.subject.toLowerCase());
+        if (match.batch) setSelectedBatch(match.batch.toLowerCase());
+        setNowPlayingText(`Focused on: ${match.chapter} - ${match.title}`);
+      }
+    }
+  }, [initialChapter, candidateVideos, videos]);
+
+  // Load YouTube IFrame API once
+  useEffect(() => {
+    if (!window.YT) {
+      const tag = document.createElement("script");
+      tag.src = "https://www.youtube.com/iframe_api";
+      const firstScriptTag = document.getElementsByTagName("script")[0];
+      firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+    }
+  }, []);
+
+  // Update or initialize YouTube player whenever activeVideo.youtubeId changes
+  useEffect(() => {
+    const ytId = activeVideo?.youtubeId;
+    if (!ytId) return;
+
+    let isMounted = true;
+
+    const setupPlayer = () => {
+      if (!isMounted) return;
+
+      if (playerRef.current) {
+        try {
+          if (typeof playerRef.current.cueVideoById === "function") {
+            playerRef.current.cueVideoById(ytId);
+            return;
+          }
+        } catch (e) {
+          console.warn("cueVideoById failed, recreating:", e);
+        }
+        try {
+          if (typeof playerRef.current.destroy === "function") {
+            playerRef.current.destroy();
+          }
+        } catch {}
+        playerRef.current = null;
+      }
+
+      const slot = document.getElementById(playerSlotId.current);
+      if (!slot) return;
+
+      try {
+        playerRef.current = new window.YT.Player(playerSlotId.current, {
+          height: "100%",
+          width: "100%",
+          videoId: ytId,
+          playerVars: {
+            playsinline: 1,
+            rel: 0,
+            modestbranding: 1,
+            enablejsapi: 1
+          },
+          events: {
+            onStateChange: (event) => {
+              if (!isMounted) return;
+              setIsPlaying(event.data === window.YT.PlayerState.PLAYING);
+            }
+          }
+        });
+      } catch (err) {
+        console.warn("Error creating YT Player:", err);
+      }
+    };
+
+    if (window.YT && window.YT.Player) {
+      setupPlayer();
+    } else {
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (prevReady) prevReady();
+        setupPlayer();
+      };
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [activeVideo?.youtubeId]);
+
+  // Active Realtime Heartbeat: Detects speech timestamp continuously & scrolls text to top without scrolling the page
+  useEffect(() => {
+    const heartbeat = setInterval(() => {
+      if (!playerRef.current) return;
+
+      let currentSec = 0;
+      let isPlayingNow = false;
+
+      try {
+        if (typeof playerRef.current.getCurrentTime === 'function') {
+          currentSec = playerRef.current.getCurrentTime() || 0;
+        }
+        if (typeof playerRef.current.getPlayerState === 'function') {
+          isPlayingNow = (playerRef.current.getPlayerState() === 1);
+        }
+      } catch {}
+
+      setIsPlaying(isPlayingNow);
+
+      const currentMs = currentSec * 1000;
+      const currentVidId = activeVideo?.id;
+      if (!currentVidId || currentMs <= 0) return;
+
+      const segs = getSegmentsForVideo(currentVidId);
+      if (segs.length === 0) return;
+
+      let idx = -1;
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const nextSeg = segs[i + 1];
+        const endMs = nextSeg ? nextSeg.startMs : seg.startMs + (seg.durationMs || 5000);
+        if (currentMs >= seg.startMs && currentMs < endMs) {
+          idx = i;
+          break;
+        }
+      }
+
+      if (idx !== -1 && idx !== activeSegmentIndexRef.current) {
+        activeSegmentIndexRef.current = idx;
+        setActiveSegmentIndex(idx);
+        setNowPlayingText(segs[idx].text);
+
+        // Scroll ONLY the inner transcript box towards the top (prevent whole-page scrolling)
+        if (isAutoScrollEnabled && liveListRef.current) {
+          const container = liveListRef.current;
+          const el = container.querySelector(`[data-seg-index="${idx}"]`);
+          if (el) {
+            const elRect = el.getBoundingClientRect();
+            const containerRect = container.getBoundingClientRect();
+            // Scroll relative to the container, with 12px padding at top
+            const targetScrollTop = elRect.top - containerRect.top + container.scrollTop - 14;
+            container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
+          }
+        }
+      }
+    }, 250);
+
+    return () => clearInterval(heartbeat);
+  }, [activeVideo?.id, isAutoScrollEnabled, getSegmentsForVideo]);
+
+  const handlePlayFromTime = (item) => {
+    const targetVideo = videos.find(v => v.id === item.videoId) || candidateVideos.find(c => c.id === item.videoId);
+    if (!targetVideo) return;
+
+    const startSec = Math.floor(item.startMs / 1000);
+
+    // If different video, switch active video
+    if (activeVideo?.id !== targetVideo.id) {
+      setCurrentVideoId(targetVideo.id);
+      if (selectedChapter !== 'all') {
+        setSelectedChapter(targetVideo.chapter || targetVideo.id);
+      }
+      if (playerRef.current && typeof playerRef.current.loadVideoById === "function") {
+        playerRef.current.loadVideoById({
+          videoId: targetVideo.youtubeId,
+          startSeconds: startSec
+        });
+      }
+    } else {
+      // Same video, seek directly
+      if (playerRef.current && typeof playerRef.current.seekTo === "function") {
+        playerRef.current.seekTo(startSec, true);
+        if (typeof playerRef.current.playVideo === "function") {
+          playerRef.current.playVideo();
+        }
+      }
+    }
+
+    activeSegmentIndexRef.current = item._indexInVideo !== undefined ? item._indexInVideo : -1;
+    setActiveSegmentIndex(activeSegmentIndexRef.current);
+    setNowPlayingText(item.text);
+
+    if (window.innerWidth < 1024) {
+      const p = document.getElementById("epata-live-player-section");
+      if (p) p.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  // Human-friendly naming helpers
+  const getLanguageName = (id) => {
+    if (!id || id === 'all') return 'ALL Languages';
+    const found = masterData?.languages?.find(l => (l.id || '').toLowerCase() === id.toLowerCase() || (l.name || '').toLowerCase() === id.toLowerCase());
+    return found ? (found.name || capitalize(id)) : capitalize(id);
+  };
+
+  const getSubjectName = (id) => {
+    if (!id) return '';
+    if (id.toLowerCase() === 'all') return 'ALL Subjects';
+    const found = masterData?.subjects?.find(s => (s.id || '').toLowerCase() === id.toLowerCase());
+    return found ? found.name : capitalize(id);
+  };
+
+  const getBatchName = (id) => {
+    if (!id) return '';
+    if (id.toLowerCase() === 'all') return 'ALL Batches';
+    const found = masterData?.batches?.find(b => (b.name || b.id || '').toLowerCase() === id.toLowerCase());
+    return found ? found.name : id;
+  };
+
+  // Category Lists (Language, Subject, Batch)
+  const languages = useMemo(() => {
+    const set = new Set();
+    if (masterData?.languages?.length) {
+      masterData.languages.forEach(l => {
+        if ((l.status || 'active').toLowerCase() !== 'inactive') {
+          set.add((l.id || l.name || '').trim().toLowerCase());
+        }
+      });
+    }
+    candidateVideos.forEach(c => {
+      const l = (c.language || '').trim().toLowerCase();
+      if (l) set.add(l);
+    });
+    return Array.from(set).filter(Boolean);
+  }, [masterData, candidateVideos]);
+
+  const subjects = useMemo(() => {
+    const curLang = (selectedLanguage || '').toLowerCase().trim();
+    const set = new Set();
+    if (masterData?.subjects?.length) {
+      masterData.subjects.forEach(s => {
+        if ((s.status || 'active').toLowerCase() !== 'inactive') {
+          if (!curLang || curLang === 'all' || isLanguageMatch(s.language, curLang)) {
+            set.add(s.id.trim().toLowerCase());
+          }
+        }
+      });
+    }
+    candidateVideos.forEach(c => {
+      const cLang = (c.language || '').trim().toLowerCase();
+      if (!curLang || curLang === 'all' || cLang === curLang) {
+        if (c.subject) set.add(c.subject.trim().toLowerCase());
+      }
+    });
+    return Array.from(set).filter(Boolean);
+  }, [masterData, candidateVideos, selectedLanguage]);
+
+  const batches = useMemo(() => {
+    const curLang = (selectedLanguage || '').toLowerCase().trim();
+    const curSub = (selectedSubject || '').toLowerCase().trim();
+    const set = new Set();
+
+    if (masterData?.batches?.length) {
+      masterData.batches.forEach(b => {
+        if ((b.status || 'active').toLowerCase() !== 'inactive') {
+          const matchLang = !curLang || curLang === 'all' || isLanguageMatch(b.language, curLang);
+          const matchSub = !curSub || curSub === 'all' || isSubjectMatch(b.subject, curSub);
+          if (matchLang && matchSub) {
+            set.add((b.name || b.id || '').trim().toLowerCase());
+          }
+        }
+      });
+    }
+    candidateVideos.forEach(c => {
+      const cLang = (c.language || '').trim().toLowerCase();
+      const cSub = (c.subject || '').trim().toLowerCase();
+      const matchLang = !curLang || curLang === 'all' || cLang === curLang;
+      const matchSub = !curSub || curSub === 'all' || cSub === curSub;
+      if (matchLang && matchSub && c.batch) {
+        set.add(c.batch.trim().toLowerCase());
+      }
+    });
+    return Array.from(set).filter(Boolean);
+  }, [masterData, candidateVideos, selectedLanguage, selectedSubject]);
+
+  const handleLanguageChange = (lang) => {
+    setSelectedLanguage(lang);
+    setSelectedSubject('all');
+    setSelectedBatch('all');
+    setSelectedChapter('all');
+  };
+
+  const handleSubjectChange = (subj) => {
+    setSelectedSubject(subj);
+    setSelectedBatch('all');
+    setSelectedChapter('all');
+  };
+
+  const handleBatchChange = (batch) => {
+    setSelectedBatch(batch);
+    setSelectedChapter('all');
+  };
+
+  // Available chapters for the selected batch (filtered by language, subject, batch)
+  const batchChapters = useMemo(() => {
+    const pool = (videos.length > 0 ? videos : candidateVideos);
+    return pool.filter(c => {
+      if (selectedLanguage !== 'all' && c.language && c.language.toLowerCase() !== selectedLanguage.toLowerCase()) {
+        return false;
+      }
+      if (selectedSubject !== 'all' && c.subject && c.subject.toLowerCase() !== selectedSubject.toLowerCase()) {
+        return false;
+      }
+      if (selectedBatch !== 'all' && c.batch && c.batch.toLowerCase() !== selectedBatch.toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
+  }, [videos, candidateVideos, selectedLanguage, selectedSubject, selectedBatch]);
+
+  const handleChapterSelect = (chapCode) => {
+    if (!chapCode || chapCode === 'all') {
+      setSelectedChapter('all');
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('chapter');
+        window.history.pushState({}, '', url.toString());
+      } catch {}
+    } else {
+      setSelectedChapter(chapCode);
+      setCurrentVideoId(chapCode);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('chapter', chapCode);
+        window.history.pushState({}, '', url.toString());
+      } catch {}
+      const match = batchChapters.find(c => (c.chapter || '').toLowerCase() === chapCode.toLowerCase());
+      if (match) {
+        if (match.language && selectedLanguage === 'all') setSelectedLanguage(match.language.toLowerCase());
+        if (match.subject && selectedSubject === 'all') setSelectedSubject(match.subject.toLowerCase());
+        if (match.batch && selectedBatch === 'all') setSelectedBatch(match.batch.toLowerCase());
+      }
+    }
+  };
+
+  // Video Filtering based on selected Language, Subject, Batch AND Chapter
+  const filteredVideos = useMemo(() => {
+    return videos.filter(v => {
+      const curLang = (selectedLanguage || 'all').toLowerCase();
+      const curSub = (selectedSubject || 'all').toLowerCase();
+      const curBatch = (selectedBatch || 'all').toLowerCase();
+      const curChap = (selectedChapter || 'all').toLowerCase();
+
+      if (curLang !== 'all' && (v.language || '').toLowerCase() !== curLang) return false;
+      if (curSub !== 'all' && (v.subject || '').toLowerCase() !== curSub) return false;
+      if (curBatch !== 'all' && (v.batch || '').toLowerCase() !== curBatch) return false;
+      if (curChap !== 'all' && (v.chapter || '').toLowerCase() !== curChap) return false;
+      return true;
+    });
+  }, [videos, selectedLanguage, selectedSubject, selectedBatch, selectedChapter]);
+
+  const filteredVideoIds = useMemo(() => {
+    return new Set(filteredVideos.map(v => v.id));
+  }, [filteredVideos]);
+
+  // Bilingual Query Resolution
+  const bilingualQuery = useMemo(() => {
+    return resolveBilingualQuery(query.trim());
+  }, [query]);
+
+  // Search Results Calculation
+  const searchResults = useMemo(() => {
+    if (!query.trim()) return [];
+    const { knQuery, teQuery } = bilingualQuery;
+    const normKnQ = normalize(knQuery);
+    const cleanKnQ = cleanPunctuation(knQuery);
+    const normTeQ = normalize(teQuery);
+    const cleanTeQ = cleanPunctuation(teQuery);
+
+    if (searchMode === "exact") {
+      return allTranscripts.filter(e => {
+        if (!filteredVideoIds.has(e.videoId)) return false;
+        const isTe = (e.language === "telugu");
+        const normQ = isTe ? normTeQ : normKnQ;
+        const cleanQ = isTe ? cleanTeQ : cleanKnQ;
+        if (cleanQ && e._cleanText.includes(cleanQ)) return true;
+        if (normQ && e._normText.includes(normQ)) return true;
+        return false;
+      });
+    }
+
+    // Intelligent Search with Scoring
+    const scored = [];
+    for (const e of allTranscripts) {
+      if (!filteredVideoIds.has(e.videoId)) continue;
+      const isTe = (e.language === "telugu");
+      const cleanQ = isTe ? cleanTeQ : cleanKnQ;
+      const targetTokens = cleanQ.split(/\s+/).filter(Boolean);
+
+      let matchedTokens = 0;
+      for (const t of targetTokens) {
+        if (e._cleanText.includes(t)) matchedTokens++;
+      }
+      if (matchedTokens === 0) continue;
+
+      const coverage = targetTokens.length > 0 ? matchedTokens / targetTokens.length : 0;
+      const isExactPhrase = Boolean(cleanQ) && e._cleanText.includes(cleanQ);
+      const score = (isExactPhrase ? 0.5 : 0) + (coverage * 0.5);
+
+      scored.push({ ...e, _score: score });
+    }
+
+    scored.sort((a, b) => (b._score || 0) - (a._score || 0));
+    return scored;
+  }, [query, searchMode, bilingualQuery, allTranscripts, filteredVideoIds]);
+
+  // Current Video Transcripts for Follow-Along (Always linked to activeVideo)
+  const currentVideoSegments = useMemo(() => {
+    if (!activeVideo?.id) return [];
+    return getSegmentsForVideo(activeVideo.id);
+  }, [activeVideo, getSegmentsForVideo]);
+
+  const handleSelectVideo = (vid) => {
+    const v = videos.find(x => x.id === vid) || candidateVideos.find(c => c.id === vid);
+    if (!v) return;
+    setCurrentVideoId(vid);
+    if (selectedChapter !== 'all') {
+      setSelectedChapter(v.chapter || vid);
+    }
+    activeSegmentIndexRef.current = -1;
+    setActiveSegmentIndex(-1);
+    setNowPlayingText(`Ready to play: ${v.title}`);
+  };
+
+  const handleClearChapterFilter = () => {
+    setSelectedChapter('all');
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('chapter');
+      window.history.pushState({}, '', url.toString());
+    } catch {}
+  };
+
+  return (
+    <div className="library-screen epata-search-screen">
+      <div className="library-card">
+        {/* Header Branding */}
+        <div className="library-header" style={{ marginTop: '0.5rem' }}>
+          <div className="library-icon" style={{ background: 'linear-gradient(135deg, #0284c7, #0369a1)' }}>
+            <Search size={30} />
+          </div>
+          <h1 className="library-title">Lecture Transcript Search</h1>
+          <p className="library-subtitle">Search spoken lectures across audio and video classes with synchronized karaoke playback.</p>
+        </div>
+
+        {/* Category Selectors (Language, Subject, Batch) */}
+        {!isFilterExpanded && (selectedLanguage !== 'all' || selectedSubject !== 'all' || selectedBatch !== 'all') ? (
+          /* COMPACT 1-LINE FILTER BAR */
+          <div className="compact-filter-bar" style={{ marginBottom: '1.25rem' }}>
+            <div
+              className="compact-filter-summary"
+              onClick={() => setIsFilterExpanded(true)}
+              title="Click to change Language, Subject, or Batch"
+            >
+              <div className="compact-filter-tags">
+                <span className="compact-tag-item">
+                  <span>{getLanguageName(selectedLanguage)}</span>
+                </span>
+                <span className="compact-tag-dot">•</span>
+                <span className="compact-tag-item">
+                  <span>{getSubjectName(selectedSubject)}</span>
+                </span>
+                <span className="compact-tag-dot">•</span>
+                <span className="compact-tag-item">
+                  <span>{getBatchName(selectedBatch)}</span>
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn-compact-icon-change"
+              onClick={() => setIsFilterExpanded(true)}
+              title="Change Categories (Language, Subject, Batch)"
+              aria-label="Change Filters"
+            >
+              <SlidersHorizontal size={15} />
+            </button>
+          </div>
+        ) : (
+          /* EXPANDED 3-STEP SELECTION CHIPS */
+          <div className="library-filters expanded" style={{ marginBottom: '1.25rem' }}>
+            <div className="filters-expanded-header">
+              <div className="filters-expanded-title">
+                <SlidersHorizontal size={15} color="#1a73e8" />
+                <span>Select Study Category</span>
+              </div>
+              <button
+                type="button"
+                className="btn-filter-done"
+                onClick={() => setIsFilterExpanded(false)}
+                title="Done with selection"
+              >
+                <Check size={14} strokeWidth={2.5} />
+                <span>Done</span>
+              </button>
+            </div>
+
+            {/* Step 1: Language */}
+            <div className="filter-group">
+              <div className="filter-label">
+                <span className={`step-num ${selectedLanguage !== 'all' ? 'completed' : 'active'}`}>
+                  {selectedLanguage !== 'all' ? <Check size={13} strokeWidth={3} /> : '1'}
+                </span>
+                <span className="filter-title-text">Select Language</span>
+                {selectedLanguage && (
+                  <span className="filter-selected-badge">{getLanguageName(selectedLanguage)}</span>
+                )}
+              </div>
+              <div className="selection-chips">
+                <button
+                  type="button"
+                  className={`select-chip ${selectedLanguage === 'all' ? 'active' : ''}`}
+                  onClick={() => handleLanguageChange('all')}
+                >
+                  <Globe size={15} className="chip-icon" />
+                  <span>ALL Languages</span>
+                  {selectedLanguage === 'all' && <span className="chip-check-dot">✓</span>}
+                </button>
+                {languages.map(lang => {
+                  const isSelected = lang.toLowerCase() === selectedLanguage.toLowerCase();
+                  return (
+                    <button
+                      key={lang}
+                      type="button"
+                      className={`select-chip ${isSelected ? 'active' : ''}`}
+                      onClick={() => handleLanguageChange(lang)}
+                    >
+                      <Globe size={15} className="chip-icon" />
+                      <span>{getLanguageName(lang)}</span>
+                      {isSelected && <span className="chip-check-dot">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Step 2: Subject */}
+            <div className="filter-group">
+              <div className="filter-label">
+                <span className={`step-num ${selectedSubject !== 'all' ? 'completed' : 'active'}`}>
+                  {selectedSubject !== 'all' ? <Check size={13} strokeWidth={3} /> : '2'}
+                </span>
+                <span className="filter-title-text">Select Subject</span>
+                {selectedSubject && (
+                  <span className="filter-selected-badge">{getSubjectName(selectedSubject)}</span>
+                )}
+              </div>
+              <div className="selection-chips">
+                <button
+                  type="button"
+                  className={`select-chip ${selectedSubject === 'all' ? 'active' : ''}`}
+                  onClick={() => handleSubjectChange('all')}
+                >
+                  <GraduationCap size={15} className="chip-icon" />
+                  <span>ALL Subjects</span>
+                  {selectedSubject === 'all' && <span className="chip-check-dot">✓</span>}
+                </button>
+                {subjects.map(sub => {
+                  const isSelected = sub.toLowerCase() === (selectedSubject || '').toLowerCase();
+                  return (
+                    <button
+                      key={sub}
+                      type="button"
+                      className={`select-chip ${isSelected ? 'active' : ''}`}
+                      onClick={() => handleSubjectChange(sub)}
+                    >
+                      <GraduationCap size={15} className="chip-icon" />
+                      <span>{getSubjectName(sub)}</span>
+                      {isSelected && <span className="chip-check-dot">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Step 3: Batch */}
+            <div className="filter-group">
+              <div className="filter-label">
+                <span className={`step-num ${selectedBatch !== 'all' ? 'completed' : 'active'}`}>
+                  {selectedBatch !== 'all' ? <Check size={13} strokeWidth={3} /> : '3'}
+                </span>
+                <span className="filter-title-text">Select Batch</span>
+                {selectedBatch && (
+                  <span className="filter-selected-badge">{getBatchName(selectedBatch)}</span>
+                )}
+              </div>
+              <div className="selection-chips">
+                <button
+                  type="button"
+                  className={`select-chip ${selectedBatch === 'all' ? 'active' : ''}`}
+                  onClick={() => handleBatchChange('all')}
+                >
+                  <Calendar size={15} className="chip-icon" />
+                  <span>ALL Batches</span>
+                  {selectedBatch === 'all' && <span className="chip-check-dot">✓</span>}
+                </button>
+                {batches.map(b => {
+                  const isSelected = b.toLowerCase() === (selectedBatch || '').toLowerCase();
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      className={`select-chip ${isSelected ? 'active' : ''}`}
+                      onClick={() => handleBatchChange(b)}
+                    >
+                      <Calendar size={15} className="chip-icon" />
+                      <span>{getBatchName(b)}</span>
+                      {isSelected && <span className="chip-check-dot">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Search Controls Toolbar: Single Row on Desktop, Centered on Mobile */}
+        <div className="search-controls-toolbar">
+          <div className="search-mode-toggles">
+            <button
+              type="button"
+              className={`search-mode-btn ${searchMode === 'exact' ? 'active' : ''}`}
+              onClick={() => setSearchMode('exact')}
+            >
+              Exact Phrase
+            </button>
+            <button
+              type="button"
+              className={`search-mode-btn ${searchMode === 'intelligent' ? 'active' : ''}`}
+              onClick={() => setSearchMode('intelligent')}
+            >
+              <Sparkles size={13} />
+              <span>Smart Match</span>
+            </button>
+          </div>
+
+          <div className="search-chapter-select-box">
+            <BookOpen size={15} className="search-chapter-select-icon" />
+            <span className="search-chapter-select-label">Lecture:</span>
+            <select
+              className="search-chapter-select"
+              value={selectedChapter || 'all'}
+              onChange={(e) => handleChapterSelect(e.target.value)}
+              aria-label="Filter by chapter"
+            >
+              <option value="all">ALL Lectures {selectedBatch !== 'all' ? `(${getBatchName(selectedBatch)})` : ''}</option>
+              {batchChapters.map(c => (
+                <option key={c.id || c.chapter} value={c.chapter}>
+                  [{c.chapter}] {c.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Scoped Chapter Filter Banner if navigated directly from a Chapter Card or Dropdown */}
+        {selectedChapter !== 'all' && (
+          <div className="scoped-chapter-banner">
+            <div className="scoped-chapter-info">
+              <Radio size={15} style={{ flexShrink: 0 }} />
+              <span className="scoped-chapter-title">
+                <strong>{selectedChapter}</strong> {activeVideo?.title ? `(${activeVideo.title})` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="scoped-clear-btn"
+              onClick={handleClearChapterFilter}
+              title="Search across all lectures"
+              aria-label="Search all lectures"
+            >
+              <X size={14} />
+              <span className="scoped-clear-text">Search All Lectures</span>
+            </button>
+          </div>
+        )}
+
+        {/* Instant Search Bar (Placed directly above Bilingual Engine) */}
+        <div className="transcript-search-box-wrapper">
+          <div className="transcript-search-bar">
+            <Search size={18} className="search-icon" />
+            <input
+              type="text"
+              className="transcript-search-input"
+              placeholder={selectedChapter !== 'all' ? `Search inside lecture ${selectedChapter}... (e.g. roga, karma)` : "Search lecture transcripts... (e.g. roga, yoga, karma, santhana)"}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+            />
+            {query && (
+              <button
+                type="button"
+                className="transcript-clear-btn"
+                onClick={() => setQuery('')}
+                title="Clear Search"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Live Transliteration Preview Banner: Display only chosen language script (Kannada or Telugu) */}
+        {query.trim() && (bilingualQuery.knQuery !== query || bilingualQuery.teQuery !== query) && (
+          <div className="translit-preview-box">
+            <span className="translit-badge">Bilingual Engine</span>
+            <span>Searching for: </span>
+            <span className="translit-target-text">
+              {((selectedLanguage !== 'all' ? selectedLanguage : (activeVideo?.language || 'kannada')).toLowerCase() === 'telugu')
+                ? bilingualQuery.teQuery
+                : bilingualQuery.knQuery}
+            </span>
+          </div>
+        )}
+
+        {/* 2-Column Desktop Grid Layout */}
+        <div className="search-content-grid">
+          {/* Left Column: Search Results */}
+          <div className="search-results-panel">
+            <div className="results-status-bar">
+              <div className="results-status-title">
+                <BookOpen size={16} />
+                <span>
+                  {query.trim()
+                    ? `Search Results for "${query}"`
+                    : "Lecture Search Results"}
+                </span>
+              </div>
+              <span className="results-count-chip">
+                {query.trim()
+                  ? `${searchResults.length} ${searchResults.length === 1 ? 'Match' : 'Matches'}`
+                  : `${filteredVideos.length} Lectures Available`}
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="search-empty-box">
+                <div className="spinner" style={{ width: 32, height: 32, margin: '0 auto' }} />
+                <h3>Loading Lecture Transcripts...</h3>
+                <p>Synchronizing video audio tracks and index data.</p>
+              </div>
+            ) : !query.trim() ? (
+              <div className="search-empty-box">
+                <div className="search-empty-icon-wrap">
+                  <Search size={28} />
+                </div>
+                <h3>Search Spoken Lecture Transcripts</h3>
+                <p>
+                  {selectedChapter !== 'all'
+                    ? `Type any keyword or concept above to search inside lecture ${selectedChapter}.`
+                    : "Type any keyword or concept above (e.g. roga, karma, santhana, sidhanta). Both English phonetics and native scripts are supported."}
+                </p>
+              </div>
+            ) : searchResults.length === 0 ? (
+              <div className="search-empty-box">
+                <div className="search-empty-icon-wrap">
+                  <X size={28} />
+                </div>
+                <h3>No Matches Found</h3>
+                <p>No spoken sentences matched "<strong>{query}</strong>" in the selected categories. Try different keywords or click "Search All Lectures".</p>
+              </div>
+            ) : (
+              <div className="results-card-list">
+                {searchResults.map((item, idx) => (
+                  <div key={`${item.videoId}_${item.startMs}_${idx}`} className="transcript-card">
+                    <div className="transcript-card-header">
+                      <div className="transcript-chapter-info">
+                        <span className="chapter-badge-chip">{item.chapter}</span>
+                        <h4 className="chapter-title-heading">{item.videoTitle}</h4>
+                      </div>
+                      <div className="transcript-meta-chips">
+                        <span className="meta-chip">{capitalize(item.language)}</span>
+                        <span className="meta-chip">{item.batch}</span>
+                      </div>
+                    </div>
+
+                    <p className="transcript-quote-text">
+                      {highlightMatches(
+                        item.text,
+                        item.language === "telugu" ? bilingualQuery.teQuery : bilingualQuery.knQuery
+                      )}
+                    </p>
+
+                    <div className="transcript-card-footer">
+                      <span className="transcript-timestamp">
+                        ⏱️ {formatTime(item.startMs)}
+                      </span>
+                      <button
+                        type="button"
+                        className="play-action-btn"
+                        onClick={() => handlePlayFromTime(item)}
+                      >
+                        <Play size={13} fill="currentColor" />
+                        <span>Play from here</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: YouTube Player & Synchronized Follow-Along */}
+          <div id="epata-live-player-section" className="search-player-panel">
+            {/* Embedded 16:9 YouTube Player */}
+            <div className="player-embed-card">
+              <div className="player-aspect-frame">
+                <div id={playerSlotId.current} />
+              </div>
+            </div>
+
+            {/* Now Speaking Real-time Karaoke Banner */}
+            <div className="now-speaking-card">
+              <div className="now-speaking-header">
+                <div className="now-speaking-title">
+                  <span className={`live-pulse-indicator ${isPlaying ? 'active' : ''}`} />
+                  <span>Now Speaking:</span>
+                </div>
+              </div>
+              <p className="now-speaking-sentence">
+                {nowPlayingText}
+              </p>
+            </div>
+
+            {/* Lecture Video Selector */}
+            <div className="lecture-picker-row">
+              <Tv size={16} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
+              <select
+                className="lecture-picker-select"
+                value={activeVideo?.id || ""}
+                onChange={(e) => handleSelectVideo(e.target.value)}
+                aria-label="Select Lecture"
+              >
+                {(videos.length > 0 ? videos : candidateVideos).map(v => (
+                  <option key={v.id} value={v.id}>
+                    [{v.chapter}] {v.title} ({capitalize(v.language)} • {v.batch})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Synchronized Follow-Along Transcript Card */}
+            <div className="live-reader-card">
+              <div className="live-reader-header">
+                <div className="live-reader-title">
+                  <Radio size={14} color="#0284c7" />
+                  <span>Live Transcript ({currentVideoSegments.length})</span>
+                </div>
+                <button
+                  type="button"
+                  className={`auto-scroll-toggle-btn ${isAutoScrollEnabled ? 'active' : ''}`}
+                  onClick={() => setIsAutoScrollEnabled(!isAutoScrollEnabled)}
+                  title="Toggle auto-scroll to current speaking sentence"
+                >
+                  <ArrowDown size={12} />
+                  <span>{isAutoScrollEnabled ? "Auto-Scroll: ON" : "Auto-Scroll: OFF"}</span>
+                </button>
+              </div>
+
+              <div ref={liveListRef} className="live-sentences-scrollbox">
+                {currentVideoSegments.length === 0 ? (
+                  <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
+                    No transcript available for this lecture.
+                  </div>
+                ) : (
+                  currentVideoSegments.map((seg, idx) => {
+                    const isActive = (idx === activeSegmentIndex);
+                    return (
+                      <div
+                        key={idx}
+                        data-seg-index={idx}
+                        className={`live-sentence-item ${isActive ? 'active' : ''}`}
+                        onClick={() => handlePlayFromTime(seg)}
+                        title="Click to play from this sentence"
+                      >
+                        <span className="sentence-item-time">{formatTime(seg.startMs)}</span>
+                        <p className="sentence-item-text">{seg.text}</p>
+                        {isActive && (
+                          <span className="live-playing-badge" style={{
+                            marginLeft: 'auto',
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            color: '#0284c7',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.25rem'
+                          }}>
+                            <Radio size={12} />
+                            <span>Speaking</span>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

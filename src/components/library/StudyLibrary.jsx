@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   BookOpen, Upload, RefreshCw, Home, Search, X, 
-  Check, Globe, GraduationCap, Calendar, SlidersHorizontal, ChevronDown, Video 
+  Check, Globe, GraduationCap, Calendar, SlidersHorizontal, ChevronDown, Video, Menu 
 } from 'lucide-react';
 import { ChapterCard } from './ChapterCard';
 import { VideoModal } from '../common/VideoModal';
@@ -23,18 +23,36 @@ export function StudyLibrary({
   onGoHome, 
   onOpenVideos,
   onOpenLive,
+  onSearchTranscript,
+  onOpenMenu,
   onTriggerUpdatePreview 
 }) {
   const [selectedLanguage, setSelectedLanguage] = useState(() => {
-    try { return localStorage.getItem('epata_pref_lang') || ''; } catch { return ''; }
+    try {
+      return localStorage.getItem('epata_notes_pref_configured') === 'true'
+        ? (localStorage.getItem('epata_notes_pref_lang') || '')
+        : '';
+    } catch { return ''; }
   });
   const [selectedSubject, setSelectedSubject] = useState(() => {
-    try { return localStorage.getItem('epata_pref_subject') || ''; } catch { return ''; }
+    try {
+      return localStorage.getItem('epata_notes_pref_configured') === 'true'
+        ? (localStorage.getItem('epata_notes_pref_subject') || '')
+        : '';
+    } catch { return ''; }
   });
   const [selectedBatch, setSelectedBatch] = useState(() => {
-    try { return localStorage.getItem('epata_pref_batch') || ''; } catch { return ''; }
+    try {
+      return localStorage.getItem('epata_notes_pref_configured') === 'true'
+        ? (localStorage.getItem('epata_notes_pref_batch') || '')
+        : '';
+    } catch { return ''; }
   });
-  const [isFilterExpanded, setIsFilterExpanded] = useState(false);
+  const [isFilterExpanded, setIsFilterExpanded] = useState(() => {
+    try {
+      return localStorage.getItem('epata_notes_pref_configured') !== 'true';
+    } catch { return true; }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [devToolsOpen, setDevToolsOpen] = useState(false);
   const [urlInput, setUrlInput] = useState('');
@@ -69,7 +87,9 @@ export function StudyLibrary({
       const subject = (c.subject || '').toLowerCase();
       const language = (c.language || c.lang || '').toLowerCase();
       const batch = (c.batch || '').toLowerCase();
-      return chapterCode.includes(q) || title.includes(q) || subject.includes(q) || language.includes(q) || batch.includes(q);
+      const topic = (c.topic || '').toLowerCase();
+      const subTopic = (c.sub_topic || '').toLowerCase();
+      return chapterCode.includes(q) || title.includes(q) || subject.includes(q) || language.includes(q) || batch.includes(q) || topic.includes(q) || subTopic.includes(q);
     });
   }, [publishedChapters, searchQuery]);
 
@@ -90,19 +110,21 @@ export function StudyLibrary({
     return Array.from(set).filter(Boolean);
   }, [masterData, publishedChapters]);
 
-  // Auto-select language (prefer localStorage, otherwise first)
+  // If student already configured their preferences, keep them synced if masterData loads asynchronously
   useEffect(() => {
-    if (languages.length > 0) {
-      if (!selectedLanguage || !languages.includes(selectedLanguage)) {
-        const defaultLang = languages[0];
-        setSelectedLanguage(defaultLang);
-        try { localStorage.setItem('epata_pref_lang', defaultLang); } catch {}
+    try {
+      if (localStorage.getItem('epata_notes_pref_configured') === 'true') {
+        const storedLang = localStorage.getItem('epata_notes_pref_lang');
+        if (storedLang && languages.some(l => l.toLowerCase() === storedLang.toLowerCase())) {
+          if (!selectedLanguage) setSelectedLanguage(storedLang);
+        }
       }
-    }
+    } catch {}
   }, [languages, selectedLanguage]);
 
   // Unique Subjects (from Master Data matching language + Chapters)
   const subjects = useMemo(() => {
+    if (!selectedLanguage) return [];
     const set = new Set();
     if (masterData?.subjects?.length) {
       masterData.subjects.forEach(s => {
@@ -121,21 +143,21 @@ export function StudyLibrary({
     return Array.from(set).filter(Boolean);
   }, [masterData, publishedChapters, selectedLanguage]);
 
-  // Auto-select subject (prefer localStorage, otherwise first)
+  // If student already configured their preferences, keep them synced if masterData loads asynchronously
   useEffect(() => {
-    if (subjects.length > 0) {
-      if (!selectedSubject || !subjects.includes(selectedSubject)) {
-        const defaultSub = subjects[0];
-        setSelectedSubject(defaultSub);
-        try { localStorage.setItem('epata_pref_subject', defaultSub); } catch {}
+    try {
+      if (localStorage.getItem('epata_notes_pref_configured') === 'true' && selectedLanguage) {
+        const storedSub = localStorage.getItem('epata_notes_pref_subject');
+        if (storedSub && (storedSub.toLowerCase() === 'all' || subjects.some(s => s.toLowerCase() === storedSub.toLowerCase()))) {
+          if (!selectedSubject) setSelectedSubject(storedSub);
+        }
       }
-    } else if (subjects.length === 0) {
-      setSelectedSubject('');
-    }
-  }, [subjects, selectedSubject]);
+    } catch {}
+  }, [subjects, selectedLanguage, selectedSubject]);
 
   // Unique Batches (from Master Data matching subject + Chapters)
   const batches = useMemo(() => {
+    if (!selectedLanguage || !selectedSubject) return [];
     const set = new Set();
     const curLang = (selectedLanguage || '').toLowerCase();
     const curSub = (selectedSubject || '').toLowerCase();
@@ -144,11 +166,11 @@ export function StudyLibrary({
       masterData.batches.forEach(b => {
         if ((b.status || 'active').toLowerCase() === 'inactive') return;
         const langMatch = isLanguageMatch(b.language, curLang);
-        const subMatch = isSubjectMatch(b.subject, curSub);
+        const subMatch = curSub === 'all' || isSubjectMatch(b.subject, curSub);
 
         const isUsedInChapters = publishedChapters.some(c => 
           (c.language || c.lang || '').trim().toLowerCase() === curLang &&
-          (c.subject || '').trim().toLowerCase() === curSub &&
+          (curSub === 'all' || (c.subject || '').trim().toLowerCase() === curSub) &&
           (c.batch || '').trim().toLowerCase() === (b.name || b.id || '').trim().toLowerCase()
         );
 
@@ -160,7 +182,7 @@ export function StudyLibrary({
 
     publishedChapters
       .filter(c => (c.language || c.lang || '').trim().toLowerCase() === curLang &&
-                   (c.subject || '').trim().toLowerCase() === curSub)
+                   (curSub === 'all' || (c.subject || '').trim().toLowerCase() === curSub))
       .forEach(c => {
         const b = (c.batch || '').trim();
         if (b) set.add(b);
@@ -169,30 +191,91 @@ export function StudyLibrary({
     return Array.from(set).filter(Boolean);
   }, [masterData, publishedChapters, selectedLanguage, selectedSubject]);
 
-  // Auto-select batch (prefer localStorage, otherwise first)
+  // If student already configured their preferences, keep them synced if masterData loads asynchronously
   useEffect(() => {
-    if (batches.length > 0) {
-      if (!selectedBatch || !batches.includes(selectedBatch)) {
-        const defaultBatch = batches[0];
-        setSelectedBatch(defaultBatch);
-        try { localStorage.setItem('epata_pref_batch', defaultBatch); } catch {}
+    try {
+      if (localStorage.getItem('epata_notes_pref_configured') === 'true' && selectedLanguage && selectedSubject) {
+        const storedBatch = localStorage.getItem('epata_notes_pref_batch');
+        if (storedBatch && (storedBatch.toLowerCase() === 'all' || batches.some(b => b.toLowerCase() === storedBatch.toLowerCase()))) {
+          if (!selectedBatch) setSelectedBatch(storedBatch);
+        }
       }
-    } else if (batches.length === 0) {
-      setSelectedBatch('');
-    }
-  }, [batches, selectedBatch]);
+    } catch {}
+  }, [batches, selectedLanguage, selectedSubject, selectedBatch]);
 
   // Filtered Chapters in exact row sequence
   const currentChapters = useMemo(() => {
     if (!selectedLanguage || !selectedSubject || !selectedBatch) return [];
-    return publishedChapters.filter(c => 
-      (c.language || c.lang || '').trim().toLowerCase() === selectedLanguage &&
-      (c.subject || '').trim().toLowerCase() === selectedSubject &&
-      (c.batch || '').trim() === selectedBatch
-    );
+    const curLang = selectedLanguage.toLowerCase().trim();
+    const curSub = selectedSubject.toLowerCase().trim();
+    const curBatch = selectedBatch.toLowerCase().trim();
+
+    return publishedChapters.filter(c => {
+      const cLang = (c.language || c.lang || '').trim().toLowerCase();
+      const cSub = (c.subject || '').trim().toLowerCase();
+      const cBatch = (c.batch || '').trim().toLowerCase();
+
+      const langMatch = cLang === curLang;
+      const subMatch = curSub === 'all' || cSub === curSub;
+      const batchMatch = curBatch === 'all' || cBatch === curBatch;
+
+      return langMatch && subMatch && batchMatch;
+    });
   }, [publishedChapters, selectedLanguage, selectedSubject, selectedBatch]);
 
   const [resourceFilter, setResourceFilter] = useState('all');
+  const [selectedTopic, setSelectedTopic] = useState('all');
+  const [selectedSubTopic, setSelectedSubTopic] = useState('all');
+
+  // Available Topics for the currently active batch (ordered by masterData sort_order)
+  const availableTopics = useMemo(() => {
+    const set = new Set();
+    currentChapters.forEach(c => {
+      const t = (c.topic || '').trim();
+      if (t) set.add(t);
+    });
+    const topicList = Array.from(set);
+    const orderMap = new Map();
+    (masterData?.topics || []).forEach((t, idx) => {
+      const ord = t.sort_order !== undefined && t.sort_order !== null ? t.sort_order : idx;
+      if (t.name) orderMap.set(t.name.toLowerCase(), ord);
+      if (t.id) orderMap.set(t.id.toLowerCase(), ord);
+    });
+    return topicList.sort((a, b) => {
+      const ordA = orderMap.has(a.toLowerCase()) ? orderMap.get(a.toLowerCase()) : 9999;
+      const ordB = orderMap.has(b.toLowerCase()) ? orderMap.get(b.toLowerCase()) : 9999;
+      if (ordA !== ordB) return ordA - ordB;
+      return a.localeCompare(b);
+    });
+  }, [currentChapters, masterData]);
+
+  // Available Sub-Topics for selected Topic in the active batch (ordered by masterData sort_order)
+  const availableSubTopics = useMemo(() => {
+    if (selectedTopic === 'all') return [];
+    const set = new Set();
+    currentChapters
+      .filter(c => (c.topic || '').trim().toLowerCase() === selectedTopic.toLowerCase())
+      .forEach(c => {
+        const st = (c.sub_topic || '').trim();
+        if (st) set.add(st);
+      });
+    const subTopicList = Array.from(set);
+    const orderMap = new Map();
+    (masterData?.sub_topics || []).forEach((st, idx) => {
+      const parent = (st.topic_id || '').toLowerCase();
+      if (parent === selectedTopic.toLowerCase()) {
+        const ord = st.sort_order !== undefined && st.sort_order !== null ? st.sort_order : idx;
+        if (st.name) orderMap.set(st.name.toLowerCase(), ord);
+        if (st.id) orderMap.set(st.id.toLowerCase(), ord);
+      }
+    });
+    return subTopicList.sort((a, b) => {
+      const ordA = orderMap.has(a.toLowerCase()) ? orderMap.get(a.toLowerCase()) : 9999;
+      const ordB = orderMap.has(b.toLowerCase()) ? orderMap.get(b.toLowerCase()) : 9999;
+      if (ordA !== ordB) return ordA - ordB;
+      return a.localeCompare(b);
+    });
+  }, [currentChapters, selectedTopic, masterData]);
 
   const resourceStats = useMemo(() => {
     let videoCount = 0;
@@ -223,38 +306,67 @@ export function StudyLibrary({
   }, [currentChapters]);
 
   const displayedChapters = useMemo(() => {
-    if (resourceFilter === 'all') return currentChapters;
     return currentChapters.filter(c => {
+      // 1. Resource filter
       const isDocx = Boolean((c.docx_url || c.url || c.doc_url || '').trim()) && !(c.docx_url || c.url || '').toLowerCase().endsWith('.pdf');
       const hasVid = Boolean((c.video_url || c.youtube_url || '').trim());
       const links = getChapterExternalLinks(c);
       const hasPdf = links.some(l => l.isPdf);
       const hasWeb = links.some(l => !l.isPdf);
 
-      if (resourceFilter === 'video') return hasVid;
-      if (resourceFilter === 'pdf') return hasPdf;
-      if (resourceFilter === 'docx') return isDocx;
-      if (resourceFilter === 'web') return hasWeb;
+      let resourceMatch = true;
+      if (resourceFilter === 'video') resourceMatch = hasVid;
+      else if (resourceFilter === 'pdf') resourceMatch = hasPdf;
+      else if (resourceFilter === 'docx') resourceMatch = isDocx;
+      else if (resourceFilter === 'web') resourceMatch = hasWeb;
+
+      if (!resourceMatch) return false;
+
+      // 2. Topic & Sub-Topic filter
+      if (selectedTopic !== 'all') {
+        const curTop = (c.topic || '').trim().toLowerCase();
+        if (curTop !== selectedTopic.toLowerCase()) return false;
+      }
+
+      if (selectedSubTopic !== 'all') {
+        const curSubTop = (c.sub_topic || '').trim().toLowerCase();
+        if (curSubTop !== selectedSubTopic.toLowerCase()) return false;
+      }
+
       return true;
     });
-  }, [currentChapters, resourceFilter]);
+  }, [currentChapters, resourceFilter, selectedTopic, selectedSubTopic]);
 
   const handleLanguageChange = (lang) => {
     setSelectedLanguage(lang);
-    try { localStorage.setItem('epata_pref_lang', lang); } catch {}
     setSelectedSubject('');
     setSelectedBatch('');
+    setSelectedTopic('all');
+    setSelectedSubTopic('all');
   };
 
   const handleSubjectChange = (subj) => {
     setSelectedSubject(subj);
-    try { localStorage.setItem('epata_pref_subject', subj); } catch {}
     setSelectedBatch('');
+    setSelectedTopic('all');
+    setSelectedSubTopic('all');
   };
 
   const handleBatchChange = (batch) => {
     setSelectedBatch(batch);
-    try { localStorage.setItem('epata_pref_batch', batch); } catch {}
+    setSelectedTopic('all');
+    setSelectedSubTopic('all');
+  };
+
+  const handleDoneFilters = () => {
+    if (!selectedLanguage || !selectedSubject || !selectedBatch) return;
+    try {
+      localStorage.setItem('epata_notes_pref_configured', 'true');
+      localStorage.setItem('epata_notes_pref_lang', selectedLanguage);
+      localStorage.setItem('epata_notes_pref_subject', selectedSubject);
+      localStorage.setItem('epata_notes_pref_batch', selectedBatch);
+    } catch {}
+    setIsFilterExpanded(false);
   };
 
   const handleUrlSubmit = (e) => {
@@ -304,52 +416,22 @@ export function StudyLibrary({
   };
 
   const getSubjectName = (id) => {
+    if (!id) return '';
+    if (id.toLowerCase() === 'all') return 'ALL';
     const found = masterData?.subjects?.find(s => (s.id || '').toLowerCase() === (id || '').toLowerCase());
     return found ? found.name : capitalize(id);
   };
 
   const getBatchName = (id) => {
-    const found = masterData?.batches?.find(b => (b.name || b.id || '') === (id || ''));
+    if (!id) return '';
+    if (id.toLowerCase() === 'all') return 'ALL';
+    const found = masterData?.batches?.find(b => (b.name || b.id || '').toLowerCase() === (id || '').toLowerCase());
     return found ? found.name : id;
   };
 
   return (
     <div className="library-screen">
       <div className="library-card">
-        {/* Top Bar with Home link & Live / Videos button */}
-        <div className="library-top-bar" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <button className="admin-link-btn" onClick={onGoHome} title="Home">
-            <Home size={14} />
-            <span>Home</span>
-          </button>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            {onOpenLive && (
-              <button 
-                type="button" 
-                className="admin-link-btn" 
-                onClick={onOpenLive} 
-                title="Live Classes on Google Meet"
-              >
-                <Video size={14} />
-                <span>Live</span>
-              </button>
-            )}
-
-            {videoChaptersCount > 0 && (
-              <button 
-                type="button" 
-                className="video-hub-link-btn" 
-                onClick={onOpenVideos} 
-                title="Videos"
-              >
-                <YoutubeIcon size={15} color="#e50914" />
-                <span>Videos</span>
-              </button>
-            )}
-          </div>
-        </div>
-
         {/* Header Branding */}
         <div className="library-header">
           <div className="library-icon">
@@ -407,6 +489,7 @@ export function StudyLibrary({
                     onRead={onOpenChapter}
                     onPlayVideo={(c) => setActiveVideoChapter(c)}
                     onOpenResources={(c) => setActiveResourceChapter(c)}
+                    onSearchTranscript={onSearchTranscript}
                   />
                 ))}
               </div>
@@ -439,17 +522,14 @@ export function StudyLibrary({
                 >
                   <div className="compact-filter-tags">
                     <span className="compact-tag-item">
-                      <Globe size={13} className="compact-tag-icon" />
                       <span>{getLanguageName(selectedLanguage)}</span>
                     </span>
                     <span className="compact-tag-dot">•</span>
                     <span className="compact-tag-item">
-                      <GraduationCap size={13} className="compact-tag-icon" />
                       <span>{getSubjectName(selectedSubject)}</span>
                     </span>
                     <span className="compact-tag-dot">•</span>
                     <span className="compact-tag-item">
-                      <Calendar size={13} className="compact-tag-icon" />
                       <span>{getBatchName(selectedBatch)}</span>
                     </span>
                   </div>
@@ -473,17 +553,16 @@ export function StudyLibrary({
                     <SlidersHorizontal size={15} color="#1a73e8" />
                     <span>Select Study Category</span>
                   </div>
-                  {selectedLanguage && selectedSubject && selectedBatch && (
-                    <button 
-                      type="button" 
-                      className="btn-filter-done"
-                      onClick={() => setIsFilterExpanded(false)}
-                      title="Apply Selection & Collapse Filters"
-                    >
-                      <Check size={14} strokeWidth={2.5} />
-                      <span>Done</span>
-                    </button>
-                  )}
+                  <button 
+                    type="button" 
+                    className="btn-filter-done"
+                    disabled={!selectedLanguage || !selectedSubject || !selectedBatch}
+                    onClick={handleDoneFilters}
+                    title={(!selectedLanguage || !selectedSubject || !selectedBatch) ? "Please select Language, Subject, and Batch first" : "Apply Selection & Save"}
+                  >
+                    <Check size={14} strokeWidth={2.5} />
+                    <span>Done</span>
+                  </button>
                 </div>
 
                 {/* Step 1: Language */}
@@ -517,7 +596,7 @@ export function StudyLibrary({
                 </div>
 
                 {/* Step 2: Subject */}
-                <div className={`filter-group ${subjects.length === 0 ? 'disabled' : ''}`}>
+                <div className={`filter-group ${!selectedLanguage ? 'disabled' : ''}`}>
                   <div className="filter-label">
                     <span className={`step-num ${selectedSubject ? 'completed' : (selectedLanguage ? 'active' : '')}`}>
                       {selectedSubject ? <Check size={13} strokeWidth={3} /> : '2'}
@@ -528,22 +607,33 @@ export function StudyLibrary({
                     )}
                   </div>
                   <div className="selection-chips">
-                    {subjects.length > 0 ? (
-                      subjects.map(sub => {
-                        const isSelected = sub === selectedSubject;
-                        return (
-                          <button
-                            key={sub}
-                            type="button"
-                            className={`select-chip ${isSelected ? 'active' : ''}`}
-                            onClick={() => handleSubjectChange(sub)}
-                          >
-                            <GraduationCap size={15} className="chip-icon" />
-                            <span>{getSubjectName(sub)}</span>
-                            {isSelected && <span className="chip-check-dot">✓</span>}
-                          </button>
-                        );
-                      })
+                    {selectedLanguage ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`select-chip ${selectedSubject === 'all' ? 'active' : ''}`}
+                          onClick={() => handleSubjectChange('all')}
+                        >
+                          <GraduationCap size={15} className="chip-icon" />
+                          <span>ALL</span>
+                          {selectedSubject === 'all' && <span className="chip-check-dot">✓</span>}
+                        </button>
+                        {subjects.map(sub => {
+                          const isSelected = sub.toLowerCase() === (selectedSubject || '').toLowerCase();
+                          return (
+                            <button
+                              key={sub}
+                              type="button"
+                              className={`select-chip ${isSelected ? 'active' : ''}`}
+                              onClick={() => handleSubjectChange(sub)}
+                            >
+                              <GraduationCap size={15} className="chip-icon" />
+                              <span>{getSubjectName(sub)}</span>
+                              {isSelected && <span className="chip-check-dot">✓</span>}
+                            </button>
+                          );
+                        })}
+                      </>
                     ) : (
                       <div className="no-options-hint">Please select a language first to view subjects</div>
                     )}
@@ -551,7 +641,7 @@ export function StudyLibrary({
                 </div>
 
                 {/* Step 3: Batch */}
-                <div className={`filter-group ${batches.length === 0 ? 'disabled' : ''}`}>
+                <div className={`filter-group ${!selectedSubject ? 'disabled' : ''}`}>
                   <div className="filter-label">
                     <span className={`step-num ${selectedBatch ? 'completed' : (selectedSubject ? 'active' : '')}`}>
                       {selectedBatch ? <Check size={13} strokeWidth={3} /> : '3'}
@@ -562,22 +652,33 @@ export function StudyLibrary({
                     )}
                   </div>
                   <div className="selection-chips">
-                    {batches.length > 0 ? (
-                      batches.map(batch => {
-                        const isSelected = batch === selectedBatch;
-                        return (
-                          <button
-                            key={batch}
-                            type="button"
-                            className={`select-chip ${isSelected ? 'active' : ''}`}
-                            onClick={() => handleBatchChange(batch)}
-                          >
-                            <Calendar size={15} className="chip-icon" />
-                            <span>{getBatchName(batch)}</span>
-                            {isSelected && <span className="chip-check-dot">✓</span>}
-                          </button>
-                        );
-                      })
+                    {selectedSubject ? (
+                      <>
+                        <button
+                          type="button"
+                          className={`select-chip ${selectedBatch === 'all' ? 'active' : ''}`}
+                          onClick={() => handleBatchChange('all')}
+                        >
+                          <Calendar size={15} className="chip-icon" />
+                          <span>ALL</span>
+                          {selectedBatch === 'all' && <span className="chip-check-dot">✓</span>}
+                        </button>
+                        {batches.map(batch => {
+                          const isSelected = batch.toLowerCase() === (selectedBatch || '').toLowerCase();
+                          return (
+                            <button
+                              key={batch}
+                              type="button"
+                              className={`select-chip ${isSelected ? 'active' : ''}`}
+                              onClick={() => handleBatchChange(batch)}
+                            >
+                              <Calendar size={15} className="chip-icon" />
+                              <span>{getBatchName(batch)}</span>
+                              {isSelected && <span className="chip-check-dot">✓</span>}
+                            </button>
+                          );
+                        })}
+                      </>
                     ) : (
                       <div className="no-options-hint">Please select a subject first to view available batches</div>
                     )}
@@ -590,10 +691,106 @@ export function StudyLibrary({
             <div className="library-chapters-section">
               <div className="chapters-section-header">
                 <h2 className="chapters-section-title">Available Chapters</h2>
-                <span className="chapters-count-badge">
-                  {displayedChapters.length} {displayedChapters.length === 1 ? 'Chapter' : 'Chapters'}
-                </span>
+                {selectedLanguage && selectedSubject && selectedBatch && (
+                  <span className="chapters-count-badge">
+                    {displayedChapters.length} {displayedChapters.length === 1 ? 'Chapter' : 'Chapters'}
+                  </span>
+                )}
               </div>
+
+              {/* Topic & Sub-Topic Filter Bar (Only shown when batch has categorized topics) */}
+              {availableTopics.length > 0 && (
+                <div className="topic-navigation-bar" style={{
+                  background: 'var(--card-bg, #ffffff)',
+                  border: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
+                  borderRadius: 14,
+                  padding: '0.85rem 1.1rem',
+                  marginBottom: '1rem',
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
+                }}>
+                  {/* Topic Chips */}
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem' }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)', marginRight: 4 }}>
+                      🏷️ Topic:
+                    </span>
+
+                    <button
+                      type="button"
+                      className={`select-chip ${selectedTopic === 'all' ? 'active' : ''}`}
+                      onClick={() => {
+                        setSelectedTopic('all');
+                        setSelectedSubTopic('all');
+                      }}
+                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.82rem', borderRadius: 20 }}
+                    >
+                      <span>All Topics</span>
+                      {selectedTopic === 'all' && <span className="chip-check-dot">✓</span>}
+                    </button>
+
+                    {availableTopics.map(top => {
+                      const isSel = selectedTopic.toLowerCase() === top.toLowerCase();
+                      return (
+                        <button
+                          key={top}
+                          type="button"
+                          className={`select-chip ${isSel ? 'active' : ''}`}
+                          onClick={() => {
+                            setSelectedTopic(top);
+                            setSelectedSubTopic('all');
+                          }}
+                          style={{ padding: '0.35rem 0.75rem', fontSize: '0.82rem', borderRadius: 20 }}
+                        >
+                          <span>{top}</span>
+                          {isSel && <span className="chip-check-dot">✓</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Cascading Sub-Topic Chips */}
+                  {selectedTopic !== 'all' && availableSubTopics.length > 0 && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '0.4rem',
+                      marginTop: '0.65rem',
+                      paddingTop: '0.65rem',
+                      borderTop: '1px dashed var(--border-subtle, rgba(0,0,0,0.08))'
+                    }}>
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginRight: 4 }}>
+                        ↳ Sub-Topic:
+                      </span>
+
+                      <button
+                        type="button"
+                        className={`select-chip ${selectedSubTopic === 'all' ? 'active' : ''}`}
+                        onClick={() => setSelectedSubTopic('all')}
+                        style={{ padding: '0.28rem 0.65rem', fontSize: '0.78rem', borderRadius: 16 }}
+                      >
+                        <span>All</span>
+                        {selectedSubTopic === 'all' && <span className="chip-check-dot">✓</span>}
+                      </button>
+
+                      {availableSubTopics.map(subTop => {
+                        const isSubSel = selectedSubTopic.toLowerCase() === subTop.toLowerCase();
+                        return (
+                          <button
+                            key={subTop}
+                            type="button"
+                            className={`select-chip ${isSubSel ? 'active' : ''}`}
+                            onClick={() => setSelectedSubTopic(subTop)}
+                            style={{ padding: '0.28rem 0.65rem', fontSize: '0.78rem', borderRadius: 16 }}
+                          >
+                            <span>{subTop}</span>
+                            {isSubSel && <span className="chip-check-dot">✓</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Quick Resource Filter Chips */}
               {currentChapters.length > 0 && (
@@ -666,8 +863,19 @@ export function StudyLibrary({
                       onRead={onOpenChapter}
                       onPlayVideo={(c) => setActiveVideoChapter(c)}
                       onOpenResources={(c) => setActiveResourceChapter(c)}
+                      onSearchTranscript={onSearchTranscript}
                     />
                   ))}
+                </div>
+              ) : (!selectedLanguage || !selectedSubject || !selectedBatch) ? (
+                <div className="empty-state-card" style={{ padding: '3rem 1.5rem', textAlign: 'center' }}>
+                  <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>📚</div>
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+                    Select Your Study Category
+                  </h3>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.92rem', maxWidth: '440px', margin: '0 auto', lineHeight: 1.5 }}>
+                    Please choose your <strong>Language</strong>, <strong>Subject</strong>, and <strong>Batch</strong> from the options above, then click <strong>Done</strong> to view your study notes.
+                  </p>
                 </div>
               ) : (
                 <div className="empty-state-card">

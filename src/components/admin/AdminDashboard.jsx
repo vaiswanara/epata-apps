@@ -3,15 +3,17 @@ import {
   Plus, Download, ArrowLeft, LogOut, Search, Edit2, Trash2, 
   Eye, ArrowUp, ArrowDown, CheckCircle2, AlertCircle, Layers, BookOpen, 
   Globe, BookMarked, Calendar, List, FileText, ExternalLink, Database, Video,
-  LayoutDashboard, Settings, Radio
+  LayoutDashboard, Settings, Radio, HelpCircle, Tag
 } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { ChapterFormModal } from './ChapterFormModal';
 import { LanguageManager } from './LanguageManager';
 import { SubjectManager } from './SubjectManager';
 import { BatchManager } from './BatchManager';
+import { ListCreationsManager } from './ListCreationsManager';
 import { LiveClassManager } from './LiveClassManager';
 import { BackupRestoreManager } from './BackupRestoreManager';
+import { FaqManager } from './FaqManager';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { VideoModal } from '../common/VideoModal';
 import { api } from '../../services/api';
@@ -21,13 +23,14 @@ export function AdminDashboard({
   chapters,
   masterData,
   liveClasses = [],
+  faqs = [],
   onRefresh,
   onBackToLibrary,
   onGoHome,
   onLogout,
   onPreviewChapter
 }) {
-  // Main Tabs: 'general' | 'notes' | 'live' | 'settings'
+  // Main Tabs: 'general' | 'notes' | 'live' | 'faq' | 'settings'
   const [mainTab, setMainTab] = useState('notes');
   // Notes & Videos Sub-Tabs: 'chapters' | 'languages' | 'subjects' | 'batches'
   const [notesSubTab, setNotesSubTab] = useState('chapters');
@@ -36,6 +39,7 @@ export function AdminDashboard({
   const [filterLang, setFilterLang] = useState('all');
   const [filterSubject, setFilterSubject] = useState('all');
   const [filterBatch, setFilterBatch] = useState('all');
+  const [filterTopic, setFilterTopic] = useState('all');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [chapterToEdit, setChapterToEdit] = useState(null);
@@ -154,20 +158,124 @@ export function AdminDashboard({
     return { total, published, drafts, langCount, subCount, batchCount, liveCount };
   }, [chapters, languagesList, subjectsList, batchesList, liveClasses]);
 
+  // Available Topics for Chapter Filter
+  const availableTopicsForFilter = useMemo(() => {
+    const set = new Set();
+    chapters.forEach(c => {
+      const t = (c.topic || '').trim();
+      if (t) set.add(t);
+    });
+    (masterData?.topics || []).forEach(t => {
+      if (t.name && t.name.trim()) set.add(t.name.trim());
+    });
+    return Array.from(set);
+  }, [chapters, masterData]);
+
+  // Topic Coverage & Syllabus Analytics
+  const topicAnalytics = useMemo(() => {
+    const map = new Map();
+
+    (masterData?.topics || []).forEach(t => {
+      const key = (t.name || t.id).trim();
+      if (!map.has(key)) {
+        map.set(key, {
+          name: key,
+          id: t.id,
+          language: t.language || 'all',
+          subject: t.subject || 'all',
+          sort_order: t.sort_order ?? 999,
+          subTopics: new Set(),
+          chaptersCount: 0,
+          publishedChapters: 0,
+          videosCount: 0,
+          faqsCount: 0
+        });
+      }
+    });
+
+    (masterData?.sub_topics || []).forEach(st => {
+      const parent = (st.topic_id || '').trim();
+      if (map.has(parent)) {
+        map.get(parent).subTopics.add(st.name || st.id);
+      }
+    });
+
+    let uncategorizedChapters = 0;
+    let uncategorizedVideos = 0;
+
+    (chapters || []).forEach(c => {
+      const t = (c.topic || '').trim();
+      const hasVid = Boolean((c.video_url || c.youtube_url || '').trim());
+      const isPub = (c.status || '').toUpperCase() === 'ON' || (c.status || '').toLowerCase() === 'published';
+
+      if (t) {
+        if (!map.has(t)) {
+          map.set(t, {
+            name: t,
+            id: t,
+            language: c.language || 'all',
+            subject: c.subject || 'all',
+            sort_order: 999,
+            subTopics: new Set(),
+            chaptersCount: 0,
+            publishedChapters: 0,
+            videosCount: 0,
+            faqsCount: 0
+          });
+        }
+        const item = map.get(t);
+        item.chaptersCount++;
+        if (isPub) item.publishedChapters++;
+        if (hasVid) item.videosCount++;
+        if (c.sub_topic) item.subTopics.add(c.sub_topic.trim());
+      } else {
+        uncategorizedChapters++;
+        if (hasVid) uncategorizedVideos++;
+      }
+    });
+
+    let uncategorizedFaqs = 0;
+    (faqs || []).forEach(f => {
+      const t = (f.topic || '').trim();
+      if (t) {
+        if (map.has(t)) {
+          map.get(t).faqsCount++;
+          if (f.sub_topic) map.get(t).subTopics.add(f.sub_topic.trim());
+        }
+      } else {
+        uncategorizedFaqs++;
+      }
+    });
+
+    const topicList = Array.from(map.values()).sort((a, b) => a.sort_order - b.sort_order);
+
+    return {
+      topics: topicList,
+      uncategorized: {
+        chapters: uncategorizedChapters,
+        videos: uncategorizedVideos,
+        faqs: uncategorizedFaqs
+      }
+    };
+  }, [masterData, chapters, faqs]);
+
   // Filtered Chapters List
   const filteredChapters = useMemo(() => {
     return chapters.filter(c => {
       const matchLang = filterLang === 'all' || (c.language || c.lang || '').toLowerCase() === filterLang;
       const matchSub = filterSubject === 'all' || (c.subject || '').toLowerCase() === filterSubject;
       const matchBatch = filterBatch === 'all' || (c.batch || '').trim().toLowerCase() === filterBatch.trim().toLowerCase();
+      const matchTopic = filterTopic === 'all' || (c.topic || '').trim().toLowerCase() === filterTopic.trim().toLowerCase();
       const matchQuery = !searchQuery.trim() || 
         (c.chapter || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (c.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
         (c.subject || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (c.batch || '').toLowerCase().includes(searchQuery.toLowerCase());
-      return matchLang && matchSub && matchBatch && matchQuery;
+        (c.batch || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (c.topic || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (c.sub_topic || '').toLowerCase().includes(searchQuery.toLowerCase());
+      return matchLang && matchSub && matchBatch && matchTopic && matchQuery;
     });
-  }, [chapters, filterLang, filterSubject, filterBatch, searchQuery]);
+  }, [chapters, filterLang, filterSubject, filterBatch, filterTopic, searchQuery]);
 
   // Save (Create or Update Chapter)
   const handleSaveChapter = async (formData, original) => {
@@ -247,13 +355,14 @@ export function AdminDashboard({
   // Export CSV with YouTube URL, PDF URL, ON/OFF status, UTF-8 BOM
   const handleDownloadCsv = () => {
     try {
-      const headers = ['language', 'subject', 'batch', 'chapter', 'title', 'url', 'pdf_url', 'video_url', 'status'];
+      const headers = ['language', 'subject', 'batch', 'chapter', 'title', 'url', 'pdf_url', 'video_url', 'transcript_url', 'status'];
       const rows = chapters.map(c => {
         const isPub = (c.status || '').toUpperCase() === 'ON' || (c.status || '').toLowerCase() === 'published';
         const lang = c.language || c.lang || '';
         const docUrl = c.url || c.doc_url || '';
         const pdfUrl = c.pdf_url || '';
         const videoUrl = c.video_url || c.youtube_url || '';
+        const transcriptUrl = c.transcript_url || '';
         return [
           `"${lang.replace(/"/g, '""')}"`,
           `"${(c.subject || '').replace(/"/g, '""')}"`,
@@ -263,6 +372,7 @@ export function AdminDashboard({
           `"${docUrl.replace(/"/g, '""')}"`,
           `"${pdfUrl.replace(/"/g, '""')}"`,
           `"${videoUrl.replace(/"/g, '""')}"`,
+          `"${transcriptUrl.replace(/"/g, '""')}"`,
           `"${isPub ? 'ON' : 'OFF'}"`
         ].join(',');
       });
@@ -441,6 +551,16 @@ export function AdminDashboard({
 
           <button
             type="button"
+            className={`admin-main-tab-chip ${mainTab === 'faq' ? 'active' : ''}`}
+            onClick={() => setMainTab('faq')}
+          >
+            <HelpCircle size={17} />
+            <span>FAQ / Q&A</span>
+            {faqs.length > 0 && <span className="tab-counter-badge">{faqs.length}</span>}
+          </button>
+
+          <button
+            type="button"
             className={`admin-main-tab-chip ${mainTab === 'settings' ? 'active' : ''}`}
             onClick={() => setMainTab('settings')}
           >
@@ -487,6 +607,15 @@ export function AdminDashboard({
               <Calendar size={15} />
               <span>4. Batches ({batchesList.length})</span>
             </button>
+
+            <button
+              type="button"
+              className={`admin-sub-tab-chip ${notesSubTab === 'lists' ? 'active' : ''}`}
+              onClick={() => setNotesSubTab('lists')}
+            >
+              <Tag size={15} />
+              <span>5. List Creations ({(masterData?.topics || []).length})</span>
+            </button>
           </div>
         )}
 
@@ -513,56 +642,249 @@ export function AdminDashboard({
               </div>
             </div>
 
-            {/* Quick Administration Hub */}
-            <div className="general-quick-hub">
-              <div className="quick-hub-header">
-                <h3 className="quick-hub-title">Quick Administration Hub</h3>
-                <p className="quick-hub-desc">Direct shortcuts to manage curriculum, live interactive sessions, and data</p>
+            {/* Topic Coverage & Syllabus Analytics Section */}
+            <div className="general-quick-hub" style={{ marginTop: '0.85rem' }}>
+              <div className="quick-hub-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <h3 className="quick-hub-title" style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <Layers size={20} color="#1a73e8" />
+                    <span>Topic Coverage & Syllabus Analytics</span>
+                  </h3>
+                  <p className="quick-hub-desc">
+                    Real-time breakdown of chapters, video lessons, and questions organized by modules
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => { setMainTab('notes'); setNotesSubTab('lists'); }}
+                  style={{ fontSize: '0.82rem', padding: '0.4rem 0.85rem' }}
+                >
+                  <Tag size={14} />
+                  <span>Manage Topics & Sub-Topics</span>
+                </button>
               </div>
 
-              <div className="quick-hub-grid">
-                <div className="quick-hub-card" onClick={() => { setMainTab('notes'); setNotesSubTab('chapters'); }}>
-                  <div className="quick-hub-icon-box blue">
-                    <BookOpen size={24} />
-                  </div>
-                  <div className="quick-hub-card-content">
-                    <h4>Study Notes & Chapters</h4>
-                    <p>Browse, edit, search, and manage all {chapters.length} study chapters, video links, and study materials.</p>
-                  </div>
-                  <span className="quick-hub-action-link">Manage Chapters →</span>
-                </div>
+              {/* Topics Grid */}
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                gap: '1rem',
+                marginTop: '1rem'
+              }}>
+                {topicAnalytics.topics.map(t => {
+                  const subTopicArray = Array.from(t.subTopics);
+                  return (
+                    <div
+                      key={t.id || t.name}
+                      style={{
+                        background: 'var(--card-bg, #ffffff)',
+                        border: '1px solid var(--border-color, rgba(0,0,0,0.08))',
+                        borderRadius: 14,
+                        padding: '1.1rem 1.25rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ fontSize: '1rem' }}>🏷️</span>
+                            <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                              {t.name}
+                            </h4>
+                          </div>
+                          <span style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 12,
+                            background: 'rgba(26, 115, 232, 0.09)',
+                            color: '#1a73e8'
+                          }}>
+                            {t.subject === 'all' ? 'All Subjects' : capitalize(t.subject)}
+                          </span>
+                        </div>
 
-                <div className="quick-hub-card" onClick={() => setMainTab('live')}>
-                  <div className="quick-hub-icon-box rose">
-                    <Radio size={24} />
-                  </div>
-                  <div className="quick-hub-card-content">
-                    <h4>Google Meet & YouTube Live</h4>
-                    <p>Schedule weekend live sessions, configure timings, and manage live meeting URLs.</p>
-                  </div>
-                  <span className="quick-hub-action-link">Manage Live Classes →</span>
-                </div>
+                        {/* Sub-Topics preview */}
+                        <div style={{ marginBottom: '0.85rem' }}>
+                          <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                            {subTopicArray.length} {subTopicArray.length === 1 ? 'Sub-Topic' : 'Sub-Topics'}:
+                          </span>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
+                            {subTopicArray.length > 0 ? (
+                              subTopicArray.map(st => (
+                                <span key={st} style={{
+                                  fontSize: '0.72rem',
+                                  padding: '2px 7px',
+                                  borderRadius: 6,
+                                  background: 'var(--bg-app, #f8f9fa)',
+                                  border: '1px solid var(--border-color)',
+                                  color: 'var(--text-primary)'
+                                }}>
+                                  {st}
+                                </span>
+                              ))
+                            ) : (
+                              <span style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontStyle: 'italic' }}>None yet</span>
+                            )}
+                          </div>
+                        </div>
 
-                <div className="quick-hub-card" onClick={() => { setMainTab('notes'); setNotesSubTab('languages'); }}>
-                  <div className="quick-hub-icon-box orange">
-                    <Globe size={24} />
-                  </div>
-                  <div className="quick-hub-card-content">
-                    <h4>Curriculum & Taxonomy</h4>
-                    <p>Configure Languages ({languagesList.length}), Subjects ({subjectsList.length}), and Batches ({batchesList.length}).</p>
-                  </div>
-                  <span className="quick-hub-action-link">Manage Taxonomy →</span>
-                </div>
+                        {/* Metrics Badges */}
+                        <div style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(3, 1fr)',
+                          gap: '6px',
+                          background: 'var(--bg-app, #f8f9fa)',
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          textAlign: 'center',
+                          marginBottom: '0.75rem'
+                        }}>
+                          <div>
+                            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#1a73e8' }}>
+                              {t.chaptersCount}
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                              Chapters
+                            </div>
+                          </div>
 
-                <div className="quick-hub-card" onClick={() => setMainTab('settings')}>
-                  <div className="quick-hub-icon-box green">
-                    <Settings size={24} />
+                          <div>
+                            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#e50914' }}>
+                              {t.videosCount}
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                              Videos
+                            </div>
+                          </div>
+
+                          <div>
+                            <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#8b5cf6' }}>
+                              {t.faqsCount}
+                            </div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                              FAQs
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Quick Jump Action */}
+                      <div style={{ display: 'flex', gap: '8px', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)' }}>
+                        <button
+                          type="button"
+                          className="btn-text-link"
+                          style={{ fontSize: '0.78rem', fontWeight: 600, color: '#1a73e8' }}
+                          onClick={() => {
+                            setMainTab('notes');
+                            setNotesSubTab('chapters');
+                            setFilterTopic(t.name);
+                          }}
+                          title={`View chapters for ${t.name}`}
+                        >
+                          View Chapters ({t.chaptersCount}) →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Flat / Uncategorized Card */}
+                <div
+                  style={{
+                    background: 'var(--card-bg, #ffffff)',
+                    border: '1px dashed var(--border-color, rgba(0,0,0,0.15))',
+                    borderRadius: 14,
+                    padding: '1.1rem 1.25rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.02)'
+                  }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{ fontSize: '1rem' }}>📄</span>
+                        <h4 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                          Flat / Uncategorized
+                        </h4>
+                      </div>
+                      <span style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        padding: '2px 8px',
+                        borderRadius: 12,
+                        background: 'rgba(100, 116, 139, 0.1)',
+                        color: 'var(--text-secondary)'
+                      }}>
+                        No Topic
+                      </span>
+                    </div>
+
+                    <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0.4rem 0 0.85rem' }}>
+                      Chapters and lessons displaying as clean flat lists without a topic header.
+                    </p>
+
+                    {/* Metrics Badges */}
+                    <div style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(3, 1fr)',
+                      gap: '6px',
+                      background: 'var(--bg-app, #f8f9fa)',
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      textAlign: 'center',
+                      marginBottom: '0.75rem'
+                    }}>
+                      <div>
+                        <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                          {topicAnalytics.uncategorized.chapters}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                          Chapters
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#e50914' }}>
+                          {topicAnalytics.uncategorized.videos}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                          Videos
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#8b5cf6' }}>
+                          {topicAnalytics.uncategorized.faqs}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                          FAQs
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="quick-hub-card-content">
-                    <h4>Backup & System Settings</h4>
-                    <p>One-click JSON system backups, restore from archives, and CSV spreadsheet tools.</p>
+
+                  <div style={{ display: 'flex', gap: '8px', paddingTop: '0.5rem', borderTop: '1px solid var(--border-color)' }}>
+                    <button
+                      type="button"
+                      className="btn-text-link"
+                      style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-secondary)' }}
+                      onClick={() => {
+                        setMainTab('notes');
+                        setNotesSubTab('chapters');
+                        setFilterTopic('');
+                      }}
+                      title="View all chapters"
+                    >
+                      View All Chapters →
+                    </button>
                   </div>
-                  <span className="quick-hub-action-link">Open Settings →</span>
                 </div>
               </div>
             </div>
@@ -627,6 +949,31 @@ export function AdminDashboard({
                     <option key={b.id} value={b.name || b.id}>{b.name || b.id}</option>
                   ))}
                 </select>
+
+                <select
+                  className="form-select"
+                  value={filterTopic}
+                  onChange={(e) => setFilterTopic(e.target.value)}
+                >
+                  <option value="all">All Topics</option>
+                  {availableTopicsForFilter.map(top => (
+                    <option key={top} value={top}>{top}</option>
+                  ))}
+                </select>
+
+                <a
+                  href={api.getExportUrl()}
+                  onClick={(e) => {
+                    e.currentTarget.href = api.getExportUrl();
+                  }}
+                  download="epata_chapters.csv"
+                  className="btn-secondary"
+                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5, padding: '0.45rem 0.85rem' }}
+                  title="Download CSV spreadsheet of all chapters"
+                >
+                  <Download size={15} />
+                  <span>Export CSV</span>
+                </a>
 
                 <button 
                   className="btn-primary btn-add-chapter" 
@@ -695,7 +1042,21 @@ export function AdminDashboard({
                           </td>
 
                           <td style={{ fontWeight: 600 }}>
-                            {chap.title || <span style={{ color: 'var(--text-muted)' }}>Untitled</span>}
+                            <div>{chap.title || <span style={{ color: 'var(--text-muted)' }}>Untitled</span>}</div>
+                            {chap.topic && (
+                              <div style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <span style={{
+                                  fontSize: '0.72rem',
+                                  padding: '1px 6px',
+                                  borderRadius: 4,
+                                  background: 'rgba(99, 102, 241, 0.12)',
+                                  color: '#4f46e5',
+                                  fontWeight: 600
+                                }}>
+                                  {chap.topic}{chap.sub_topic ? ` › ${chap.sub_topic}` : ''}
+                                </span>
+                              </div>
+                            )}
                           </td>
 
                           <td>{chap.language || chap.lang}</td>
@@ -723,6 +1084,16 @@ export function AdminDashboard({
                                   title="YouTube Video - Click to play"
                                 >
                                   <YoutubeIcon size={15} color="#e50914" />
+                                </button>
+                              )}
+                              {Boolean((chap.transcript_url || '').trim()) && (
+                                <button
+                                  type="button"
+                                  className="media-icon-badge transcript"
+                                  onClick={() => onSearchTranscript && onSearchTranscript(chap)}
+                                  title="Lecture Transcript Search - Click to search"
+                                >
+                                  <Search size={15} />
                                 </button>
                               )}
                               {hasExternal && (
@@ -831,7 +1202,21 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* Tab 5: Live Classes Manager */}
+        {/* Tab 5: List Creations Manager (Topics & Sub-Topics) */}
+        {mainTab === 'notes' && notesSubTab === 'lists' && (
+          <div className="admin-table-card">
+            <ListCreationsManager
+              topics={masterData?.topics || []}
+              subTopics={masterData?.sub_topics || []}
+              languages={languagesList}
+              subjects={subjectsList}
+              onRefresh={onRefresh}
+              showFeedback={showFeedback}
+            />
+          </div>
+        )}
+
+        {/* Tab 6: Live Classes Manager */}
         {mainTab === 'live' && (
           <div className="admin-table-card">
             <LiveClassManager
@@ -846,12 +1231,27 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* Tab 6: Settings & Backup / Restore Manager */}
+        {/* Tab 6: FAQ & Student Q&A Manager */}
+        {mainTab === 'faq' && (
+          <div className="admin-table-card">
+            <FaqManager
+              faqs={faqs}
+              masterData={masterData}
+              chapters={chapters}
+              onRefresh={onRefresh}
+              showFeedback={showFeedback}
+            />
+          </div>
+        )}
+
+        {/* Tab 7: Settings & Backup / Restore Manager */}
         {mainTab === 'settings' && (
           <div className="admin-table-card">
             <BackupRestoreManager
               chapters={chapters}
               masterData={masterData}
+              faqs={faqs}
+              liveClasses={liveClasses}
               onRefresh={onRefresh}
               showFeedback={showFeedback}
             />

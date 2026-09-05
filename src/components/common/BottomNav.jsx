@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Home, BookOpen, RotateCw, Radio } from 'lucide-react';
+import { Menu, BookOpen, RotateCw, Radio, Search } from 'lucide-react';
 import { YoutubeIcon } from './YoutubeIcon';
 
-export function BottomNav({ currentView, onChangeView, onHardRefresh, videoCount = 0 }) {
+export function BottomNav({ currentView, onChangeView, onOpenSidebar, onHardRefresh, videoCount = 0, searchCount = 0 }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Never show bottom nav during active DOCX reading or Admin dashboard
@@ -21,16 +21,23 @@ export function BottomNav({ currentView, onChangeView, onHardRefresh, videoCount
 
   const navItems = [
     {
-      id: 'home',
-      label: 'Home',
-      icon: (active) => <Home size={20} strokeWidth={active ? 2.5 : 1.9} />,
-      onClick: () => onChangeView('home')
+      id: 'menu',
+      label: 'Menu',
+      icon: (active) => <Menu size={20} strokeWidth={2.2} />,
+      onClick: onOpenSidebar
     },
     {
       id: 'library',
       label: 'Notes',
-      icon: (active) => <BookOpen size={20} strokeWidth={active ? 2.5 : 1.9} />,
+      icon: (active) => <BookOpen size={19} strokeWidth={active ? 2.5 : 1.9} />,
       onClick: () => onChangeView('library')
+    },
+    {
+      id: 'videos',
+      label: 'Videos',
+      badge: videoCount > 0 ? videoCount : null,
+      icon: (active) => <YoutubeIcon size={19} color={active ? '#e50914' : 'currentColor'} />,
+      onClick: () => onChangeView('videos')
     },
     {
       id: 'live',
@@ -39,17 +46,11 @@ export function BottomNav({ currentView, onChangeView, onHardRefresh, videoCount
       onClick: () => onChangeView('live')
     },
     {
-      id: 'videos',
-      label: 'Videos',
-      badge: videoCount > 0 ? videoCount : null,
-      icon: (active) => <YoutubeIcon size={20} color={active ? '#e50914' : 'currentColor'} />,
-      onClick: () => onChangeView('videos')
-    },
-    {
-      id: 'sync',
-      label: 'Sync',
-      icon: () => <RotateCw size={19} className={isRefreshing ? 'spin-anim' : ''} />,
-      onClick: handleRefreshClick
+      id: 'search',
+      label: 'Search',
+      badge: searchCount > 0 ? searchCount : null,
+      icon: (active) => <Search size={19} strokeWidth={active ? 2.5 : 1.9} color={active ? 'var(--accent-color, #1a73e8)' : 'currentColor'} />,
+      onClick: () => onChangeView('search')
     }
   ];
 

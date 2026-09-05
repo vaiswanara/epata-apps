@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, Upload, Download, ExternalLink, Video, X } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { YoutubeIcon } from '../common/YoutubeIcon';
@@ -43,6 +43,46 @@ export function parseHourMinute(timeStr) {
   return { hour: '07', minute: '30' };
 }
 
+export function getFilteredSubjects(subjects = [], masterData, lang) {
+  const curLang = (lang || '').toLowerCase().trim();
+  const filtered = (subjects || []).filter(s => {
+    const sId = (s.id || s.name || '').toLowerCase();
+    const sLang = s.language || masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId && isLanguageMatch(ms.language, curLang))?.language || '';
+    return isLanguageMatch(sLang, curLang);
+  });
+  const seen = new Set();
+  const unique = [];
+  filtered.forEach(s => {
+    const key = (s.id || s.name || '').toLowerCase().trim();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      unique.push(s);
+    }
+  });
+  return unique;
+}
+
+export function getFilteredBatches(batches = [], masterData, lang, sub) {
+  const curLang = (lang || '').toLowerCase().trim();
+  const curSub = (sub || '').toLowerCase().trim();
+  const filtered = (batches || []).filter(b => {
+    const bName = (b.name || b.id || '').toLowerCase().trim();
+    const bLang = b.language || masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName && isLanguageMatch(mb.language, curLang))?.language || '';
+    const bSub = b.subject || masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName && isSubjectMatch(mb.subject, curSub))?.subject || '';
+    return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, curSub);
+  });
+  const seen = new Set();
+  const unique = [];
+  filtered.forEach(b => {
+    const key = (b.name || b.id || '').toLowerCase().trim();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      unique.push(b);
+    }
+  });
+  return unique;
+}
+
 export function LiveClassManager({
   liveClasses = [],
   languages = [],
@@ -69,7 +109,7 @@ export function LiveClassManager({
     id: '',
     title: '',
     language: 'kannada',
-    subject: 'astrology',
+    subject: 'ast-kn',
     batch: '2025',
     day_of_week: 'Sunday',
     date: '',
@@ -81,31 +121,14 @@ export function LiveClassManager({
     status: 'active'
   });
 
-  // Available subjects filtered for current form.language
+  // Available subjects filtered and deduplicated for current form.language
   const availableSubjects = useMemo(() => {
-    const curLang = (form.language || '').toLowerCase().trim();
-    if (!curLang) return subjects;
-    return subjects.filter(s => {
-      const sId = (s.id || s.name || '').toLowerCase();
-      const masterSub = masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId);
-      const subLang = masterSub?.language || s.language || '';
-      return isLanguageMatch(subLang, curLang);
-    });
+    return getFilteredSubjects(subjects, masterData, form.language);
   }, [subjects, masterData, form.language]);
 
-  // Available batches filtered for current form.language AND form.subject
+  // Available batches filtered and deduplicated for current form.language AND form.subject
   const availableBatches = useMemo(() => {
-    const curLang = (form.language || '').toLowerCase().trim();
-    const curSub = (form.subject || '').toLowerCase().trim();
-
-    return batches.filter(b => {
-      const bName = (b.name || b.id || '').toLowerCase().trim();
-      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
-      const bLang = masterBatch?.language || b.language || '';
-      const bSub = masterBatch?.subject || b.subject || '';
-
-      return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, curSub);
-    });
+    return getFilteredBatches(batches, masterData, form.language, form.subject);
   }, [batches, masterData, form.language, form.subject]);
 
   const displayBatches = useMemo(() => {
@@ -117,27 +140,27 @@ export function LiveClassManager({
     return list;
   }, [availableBatches, form.batch]);
 
+  // Keep form.subject in sync if availableSubjects changes and form.subject is not matching
+  useEffect(() => {
+    if (modalOpen && availableSubjects.length > 0) {
+      const match = availableSubjects.some(s => (s.id || s.name || '').toLowerCase() === (form.subject || '').toLowerCase());
+      if (!match) {
+        setForm(prev => ({
+          ...prev,
+          subject: availableSubjects[0]?.id || availableSubjects[0]?.name || ''
+        }));
+      }
+    }
+  }, [modalOpen, availableSubjects, form.subject]);
+
   const handleLanguageChange = (e) => {
     const newLang = e.target.value;
-    const curLang = newLang.toLowerCase().trim();
-
-    const matchingSubs = subjects.filter(s => {
-      const sId = (s.id || s.name || '').toLowerCase();
-      const masterSub = masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId);
-      const subLang = masterSub?.language || s.language || '';
-      return isLanguageMatch(subLang, curLang);
-    });
+    const matchingSubs = getFilteredSubjects(subjects, masterData, newLang);
     const nextSub = matchingSubs.some(s => (s.id || s.name || '').toLowerCase() === (form.subject || '').toLowerCase())
       ? form.subject
       : (matchingSubs[0]?.id || matchingSubs[0]?.name || '');
 
-    const matchingBatches = batches.filter(b => {
-      const bName = (b.name || b.id || '').toLowerCase().trim();
-      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
-      const bLang = masterBatch?.language || b.language || '';
-      const bSub = masterBatch?.subject || b.subject || '';
-      return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, nextSub);
-    });
+    const matchingBatches = getFilteredBatches(batches, masterData, newLang, nextSub);
     const nextBatch = matchingBatches.some(b => (b.name || b.id || '').toLowerCase() === (form.batch || '').toLowerCase())
       ? form.batch
       : (matchingBatches[0]?.name || matchingBatches[0]?.id || '');
@@ -153,16 +176,9 @@ export function LiveClassManager({
 
   const handleSubjectChange = (e) => {
     const newSub = e.target.value;
-    const curLang = (form.language || '').toLowerCase().trim();
-    const curSub = newSub.toLowerCase().trim();
+    const curLang = form.language;
 
-    const matchingBatches = batches.filter(b => {
-      const bName = (b.name || b.id || '').toLowerCase().trim();
-      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
-      const bLang = masterBatch?.language || b.language || '';
-      const bSub = masterBatch?.subject || b.subject || '';
-      return isLanguageMatch(bLang, curLang) && isSubjectMatch(bSub, curSub);
-    });
+    const matchingBatches = getFilteredBatches(batches, masterData, curLang, newSub);
     const nextBatch = matchingBatches.some(b => (b.name || b.id || '').toLowerCase() === (form.batch || '').toLowerCase())
       ? form.batch
       : (matchingBatches[0]?.name || matchingBatches[0]?.id || '');
@@ -196,24 +212,11 @@ export function LiveClassManager({
   const openAdd = () => {
     setEditingItem(null);
     const defLang = languages[0]?.id || 'kannada';
-    const matchingSubs = subjects.filter(s => {
-      const sId = (s.id || s.name || '').toLowerCase();
-      const masterSub = masterData?.subjects?.find(ms => (ms.id || ms.name || '').toLowerCase() === sId);
-      const subLang = (masterSub?.language || s.language || '').toLowerCase().trim();
-      return !subLang || subLang === 'all' || subLang === defLang.toLowerCase();
-    });
-    const defSub = matchingSubs[0]?.id || matchingSubs[0]?.name || 'astrology';
+    const validSubs = getFilteredSubjects(subjects, masterData, defLang);
+    const defSub = validSubs[0]?.id || validSubs[0]?.name || 'ast-kn';
 
-    const matchingBatches = batches.filter(b => {
-      const bName = (b.name || b.id || '').toLowerCase().trim();
-      const masterBatch = masterData?.batches?.find(mb => (mb.name || mb.id || '').toLowerCase().trim() === bName);
-      const bLang = (masterBatch?.language || b.language || '').toLowerCase().trim();
-      const bSub = (masterBatch?.subject || b.subject || '').toLowerCase().trim();
-      const matchLang = !bLang || bLang === 'all' || bLang === defLang.toLowerCase();
-      const matchSub = !bSub || bSub === 'all' || bSub === defSub.toLowerCase();
-      return matchLang && matchSub;
-    });
-    const defBatch = matchingBatches[0]?.name || matchingBatches[0]?.id || '';
+    const validBatches = getFilteredBatches(batches, masterData, defLang, defSub);
+    const defBatch = validBatches[0]?.name || validBatches[0]?.id || '';
 
     setForm({
       id: 'live-' + Date.now().toString().slice(-6),
@@ -221,7 +224,7 @@ export function LiveClassManager({
       language: defLang,
       subject: defSub,
       batch: defBatch,
-      day_of_week: 'Saturday',
+      day_of_week: 'Sunday',
       date: '',
       time: '07:30',
       duration_minutes: 90,
@@ -236,13 +239,22 @@ export function LiveClassManager({
 
   const openEdit = (item) => {
     setEditingItem(item);
+    const itemLang = item.language || languages[0]?.id || 'kannada';
+    const validSubs = getFilteredSubjects(subjects, masterData, itemLang);
+    const itemSub = item.subject && validSubs.some(s => (s.id || s.name || '').toLowerCase() === item.subject.toLowerCase())
+      ? item.subject
+      : (validSubs[0]?.id || validSubs[0]?.name || item.subject || 'ast-kn');
+
+    const validBatches = getFilteredBatches(batches, masterData, itemLang, itemSub);
+    const itemBatch = item.batch || validBatches[0]?.name || validBatches[0]?.id || '';
+
     setForm({
       id: item.id,
-      title: item.title,
-      language: item.language || 'kannada',
-      subject: item.subject || 'astrology',
-      batch: item.batch || '2025',
-      day_of_week: item.day_of_week || 'Saturday',
+      title: item.title || '',
+      language: itemLang,
+      subject: itemSub,
+      batch: itemBatch,
+      day_of_week: item.day_of_week || 'Sunday',
       date: item.date || '',
       time: to24HourFormat(item.time || '07:30'),
       duration_minutes: item.duration_minutes || 90,

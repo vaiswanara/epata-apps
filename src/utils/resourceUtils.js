@@ -115,7 +115,23 @@ export function isSubjectMatch(entitySub, targetSub) {
   const list = Array.isArray(entitySub)
     ? entitySub.map(s => String(s).toLowerCase().trim())
     : String(entitySub).toLowerCase().split(',').map(s => s.trim());
-  return list.includes('all') || list.includes(String(targetSub).toLowerCase().trim());
+  const target = String(targetSub).toLowerCase().trim();
+
+  if (list.includes('all') || list.includes(target)) return true;
+
+  // Canonical subject normalization:
+  // 'astrology', 'ast-kn', 'ast-te', 'ast' -> 'astrology'
+  // 'psychology', 'ms-kn', 'ms-te', 'ms', 'mana:shaastra' -> 'psychology'
+  const normalizeSub = (s) => {
+    if (!s) return '';
+    const lower = String(s).toLowerCase().trim();
+    if (lower === 'astrology' || lower.startsWith('ast-') || lower === 'ast') return 'astrology';
+    if (lower === 'psychology' || lower.startsWith('ms-') || lower === 'ms' || lower.includes('shaastra')) return 'psychology';
+    return lower;
+  };
+
+  const targetNorm = normalizeSub(target);
+  return list.some(item => normalizeSub(item) === targetNorm);
 }
 
 /**

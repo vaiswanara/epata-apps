@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Video, Calendar, Clock, User, ExternalLink, Copy, Check, ArrowLeft, Radio, BookOpen, AlertCircle, XCircle, AlertTriangle } from 'lucide-react';
+import { Video, Calendar, Clock, User, ExternalLink, Copy, Check, ArrowLeft, Radio, BookOpen, AlertCircle, XCircle, AlertTriangle, Home, Menu } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 
 // Helper to extract 11-character YouTube video/stream ID from all standard formats
@@ -15,7 +15,8 @@ export function LiveClassesPage({
   masterData = { languages: [], subjects: [] },
   onBackToLibrary,
   onGoHome,
-  onOpenVideos
+  onOpenVideos,
+  onOpenMenu
 }) {
   const [filterLang, setFilterLang] = useState('all');
   const [filterSubject, setFilterSubject] = useState('all');
@@ -291,47 +292,20 @@ export function LiveClassesPage({
 
   return (
     <div className="live-page-container">
-      {/* Top Header */}
-      <header className="live-page-header">
-        <div className="live-header-content">
-          <div className="live-header-left">
-            <button
-              type="button"
-              className="live-btn-back"
-              onClick={onGoHome || onBackToLibrary}
-              title="Back to Home"
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <div className="live-header-title-box">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span className="live-pulse-dot" />
-                <h1 className="live-page-title">LIVE Classes Hub</h1>
-              </div>
-              <p className="live-page-subtitle">
-                Interactive real-time study sessions on Google Meet & YouTube Live
-              </p>
+      <main className="live-page-main">
+        {/* Center Header Branding: Glowing Recording Icon, e-PATA Live Title & Subtitle */}
+        <div className="library-header" style={{ marginBottom: '2rem' }}>
+          <div className="library-icon live-glowing-icon">
+            <div className="live-recording-badge">
+              <Video size={28} strokeWidth={2.2} />
+              <span className="live-rec-dot" />
             </div>
           </div>
-
-          <div className="live-header-nav-actions">
-            {onBackToLibrary && (
-              <button className="live-header-btn" onClick={onBackToLibrary} title="Notes">
-                <BookOpen size={16} />
-                <span>Notes</span>
-              </button>
-            )}
-            {onOpenVideos && (
-              <button className="live-header-btn" onClick={onOpenVideos} title="Watch Videos">
-                <YoutubeIcon size={16} color="#e50914" />
-                <span>Videos</span>
-              </button>
-            )}
-          </div>
+          <h1 className="library-title">e-PATA Live</h1>
+          <p className="library-subtitle">
+            Interactive real-time study sessions on Google Meet &amp; YouTube Live
+          </p>
         </div>
-      </header>
-
-      <main className="live-page-main">
         {/* HERO COUNTDOWN / LIVE BANNER */}
         {nextClass ? (
           <section className={`live-hero-card ${isLiveNow ? 'is-live-pulse' : ''} ${nextYouTubeId ? 'is-youtube-hero' : ''}`}>

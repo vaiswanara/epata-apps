@@ -36,12 +36,17 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
     batch: '',
     chapter: '',
     title: '',
+    topic: '',
+    sub_topic: '',
     docx_url: '',
     video_url: '',
+    transcript_url: '',
     status: 'ON'
   });
 
   const [customBatchMode, setCustomBatchMode] = useState(false);
+  const [customTopicMode, setCustomTopicMode] = useState(false);
+  const [customSubTopicMode, setCustomSubTopicMode] = useState(false);
   const [externalLinks, setExternalLinks] = useState([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -72,6 +77,51 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
     return list;
   }, [availableBatches, formData.batch]);
 
+  // Available Topics (from masterData.topics + existing chapters)
+  const availableTopics = useMemo(() => {
+    const set = new Set();
+    const curLang = (formData.language || '').toLowerCase().trim();
+    const curSub = (formData.subject || '').toLowerCase().trim();
+
+    (masterData?.topics || []).forEach(t => {
+      const matchLang = !t.language || t.language === 'all' || isLanguageMatch(t.language, curLang);
+      const matchSub = curSub === 'all' || !t.subject || t.subject === 'all' || isSubjectMatch(t.subject, curSub);
+      if (matchLang && matchSub && t.name && t.name.trim()) {
+        set.add(t.name.trim());
+      }
+    });
+
+    (chapters || []).forEach(c => {
+      if (c.topic && c.topic.trim()) {
+        set.add(c.topic.trim());
+      }
+    });
+
+    return Array.from(set);
+  }, [masterData, chapters, formData.language, formData.subject]);
+
+  // Available Sub-Topics (cascaded from selected Topic)
+  const availableSubTopics = useMemo(() => {
+    const set = new Set();
+    const curTopic = (formData.topic || '').trim().toLowerCase();
+    if (!curTopic) return [];
+
+    (masterData?.sub_topics || []).forEach(st => {
+      const parent = (st.topic_id || st.parent_topic || '').trim().toLowerCase();
+      if ((parent === curTopic || (!parent && curTopic === 'general')) && st.name && st.name.trim()) {
+        set.add(st.name.trim());
+      }
+    });
+
+    (chapters || []).forEach(c => {
+      if ((c.topic || '').trim().toLowerCase() === curTopic && c.sub_topic && c.sub_topic.trim()) {
+        set.add(c.sub_topic.trim());
+      }
+    });
+
+    return Array.from(set);
+  }, [masterData, chapters, formData.topic]);
+
   useEffect(() => {
     if (chapterToEdit) {
       setFormData({
@@ -80,18 +130,23 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
         batch: chapterToEdit.batch || '',
         chapter: chapterToEdit.chapter || '',
         title: chapterToEdit.title || '',
+        topic: chapterToEdit.topic || '',
+        sub_topic: chapterToEdit.sub_topic || '',
         docx_url: chapterToEdit.docx_url || chapterToEdit.url || chapterToEdit.doc_url || '',
         video_url: chapterToEdit.video_url || chapterToEdit.youtube_url || '',
+        transcript_url: chapterToEdit.transcript_url || '',
         status: (chapterToEdit.status || '').toUpperCase() === 'OFF' || (chapterToEdit.status || '').toLowerCase() === 'draft' ? 'OFF' : 'ON'
       });
 
       const parsedLinks = getChapterExternalLinks(chapterToEdit);
       setExternalLinks(parsedLinks.length > 0 ? parsedLinks : [{ title: '', url: '' }]);
       setCustomBatchMode(false);
+      setCustomTopicMode(false);
+      setCustomSubTopicMode(false);
     } else {
       const defaultLang = languages[0]?.id || 'kannada';
       const matchingSubs = allSubjects.filter(s => isLanguageMatch(s.language, defaultLang));
-      const defaultSub = matchingSubs[0]?.id || 'astrology';
+      const defaultSub = matchingSubs[0]?.id || 'ast-kn';
 
       const matchingBatches = allBatches.filter(b => {
         return isLanguageMatch(b.language, defaultLang) && isSubjectMatch(b.subject, defaultSub);
@@ -104,12 +159,17 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
         batch: defaultBatch,
         chapter: '',
         title: '',
+        topic: '',
+        sub_topic: '',
         docx_url: '',
         video_url: '',
+        transcript_url: '',
         status: 'ON'
       });
       setExternalLinks([{ title: '', url: '' }]);
       setCustomBatchMode(!defaultBatch);
+      setCustomTopicMode(false);
+      setCustomSubTopicMode(false);
     }
     setError('');
   }, [chapterToEdit, isOpen, languages, allSubjects, allBatches]);
@@ -352,6 +412,104 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
             </div>
           </div>
 
+          {/* Row: Topic & Sub-Topic (Optional categorization) */}
+          <div className="form-row-equal-2">
+            <div className="form-group">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                <label className="form-label" style={{ margin: 0 }}>Topic (Optional)</label>
+                <button
+                  type="button"
+                  onClick={() => setCustomTopicMode(!customTopicMode)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--accent-color)',
+                    fontSize: '0.74rem',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    padding: 0
+                  }}
+                >
+                  {customTopicMode ? 'Select from list' : '+ Custom Topic'}
+                </button>
+              </div>
+
+              {!customTopicMode ? (
+                <select
+                  name="topic"
+                  className="form-select"
+                  value={formData.topic}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setFormData(prev => ({
+                      ...prev,
+                      topic: val,
+                      sub_topic: ''
+                    }));
+                  }}
+                >
+                  <option value="">-- No Topic (Flat List) --</option>
+                  {availableTopics.map((t, idx) => (
+                    <option key={idx} value={t}>{t}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  name="topic"
+                  className="form-input"
+                  placeholder="e.g. Education in Astrology"
+                  value={formData.topic}
+                  onChange={handleChange}
+                />
+              )}
+            </div>
+
+            <div className="form-group">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                <label className="form-label" style={{ margin: 0 }}>Sub-Topic (Optional)</label>
+                <button
+                  type="button"
+                  onClick={() => setCustomSubTopicMode(!customSubTopicMode)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--accent-color)',
+                    fontSize: '0.74rem',
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    padding: 0
+                  }}
+                >
+                  {customSubTopicMode ? 'Select from list' : '+ Custom Sub-Topic'}
+                </button>
+              </div>
+
+              {!customSubTopicMode ? (
+                <select
+                  name="sub_topic"
+                  className="form-select"
+                  value={formData.sub_topic}
+                  onChange={handleChange}
+                >
+                  <option value="">-- No Sub-Topic --</option>
+                  {availableSubTopics.map((st, idx) => (
+                    <option key={idx} value={st}>{st}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  name="sub_topic"
+                  className="form-input"
+                  placeholder="e.g. Introduction or Remedies"
+                  value={formData.sub_topic}
+                  onChange={handleChange}
+                />
+              )}
+            </div>
+          </div>
+
           {/* Row 3: 2-column Grid (DOCX URL + YouTube Video URL) */}
           <div className="form-row-equal-2">
             <div className="form-group">
@@ -374,6 +532,21 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
                 className="form-input"
                 placeholder="https://www.youtube.com/watch?v=..."
                 value={formData.video_url}
+                onChange={handleChange}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <span>Transcript URL / Path (Optional)</span>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>(e-PATA Search & Follow-Along)</span>
+              </label>
+              <input
+                type="text"
+                name="transcript_url"
+                className="form-input"
+                placeholder="e.g. https://epata-notes.pages.dev/.../KA66.txt or transcripts/KA66.txt"
+                value={formData.transcript_url}
                 onChange={handleChange}
               />
             </div>

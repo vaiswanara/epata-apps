@@ -304,12 +304,16 @@ export const api = {
         { id: 'english', name: 'English', status: 'active' }
       ],
       subjects: [
-        { id: 'astrology', name: 'Astrology', language: 'kannada', status: 'active' },
-        { id: 'psychology', name: 'Psychology', language: 'telugu', status: 'active' }
+        { id: 'ast-kn', name: 'Astrology', language: 'kannada', status: 'active' },
+        { id: 'ast-te', name: 'Astrology', language: 'telugu', status: 'active' },
+        { id: 'ms-kn', name: 'Psychology', language: 'kannada', status: 'active' },
+        { id: 'ms-te', name: 'Psychology', language: 'telugu', status: 'active' }
       ],
       batches: [
-        { id: '2025', name: 'Batch 2025', status: 'active' },
-        { id: '2026', name: 'Batch 2026', status: 'active' }
+        { id: '2025', name: '2025', language: 'telugu', subject: 'ast-te', status: 'active' },
+        { id: '2025', name: '2025', language: 'kannada', subject: 'ast-kn', status: 'active' },
+        { id: '2023', name: '2023', language: 'kannada', subject: 'ms-kn', status: 'active' },
+        { id: '2025', name: '2025', language: 'telugu', subject: 'ms-te', status: 'active' }
       ]
     };
   },
@@ -425,6 +429,26 @@ export const api = {
     const data = await res.json();
     if (!res.ok || !data.success) {
       throw new Error(data.message || 'Failed to restore backup.');
+    }
+    return data;
+  },
+
+  async clearDatabase(password) {
+    const token = this.getToken();
+    const passwordHash = await sha256(password.trim());
+    const res = await fetch(`${API_BASE}/backup.php${token ? `?token=${encodeURIComponent(token)}` : ''}`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'clear_database',
+        passwordHash,
+        token
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to clear database.');
     }
     return data;
   },
@@ -563,5 +587,119 @@ export const api = {
   getLiveClassesExportUrl() {
     const token = this.getToken();
     return `${API_BASE}/live.php?action=export_csv${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+  },
+
+  /**
+   * Fetch all FAQs (with direct JSON fallback if PHP backend is unavailable)
+   */
+  async getFaqs(params = {}) {
+    const queryObj = { ...params, _t: Date.now() };
+    const query = new URLSearchParams(queryObj).toString();
+    try {
+      const res = await fetch(`${API_BASE}/faq.php?${query}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text && text.trim().startsWith('{')) {
+          const data = JSON.parse(text);
+          if (data.success && Array.isArray(data.data)) {
+            return data.data;
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('PHP API not reachable for FAQs, attempting direct JSON fallback:', err);
+    }
+
+    // Direct JSON fallback
+    try {
+      const res = await fetch(`${API_BASE}/data/faqs.json?_t=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) return data;
+      }
+    } catch (err) {
+      console.warn('faqs.json direct fetch failed:', err);
+    }
+
+    return [];
+  },
+
+  async createFaq(faqData) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/faq.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'create',
+        ...faqData,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to create question.');
+    }
+    return data;
+  },
+
+  async updateFaq(id, faqData) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/faq.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'update',
+        id,
+        ...faqData,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to update question.');
+    }
+    return data;
+  },
+
+  async deleteFaq(id) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/faq.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'delete',
+        id,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to delete question.');
+    }
+    return data;
+  },
+
+  async toggleFaqStatus(id, status) {
+    const token = this.getToken();
+    const res = await fetch(`${API_BASE}/faq.php`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({
+        action: 'toggle_status',
+        id,
+        status,
+        token
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to update question status.');
+    }
+    return data;
   }
 };
+

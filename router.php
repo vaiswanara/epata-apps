@@ -9,7 +9,7 @@
 $uri = urldecode(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH));
 
 // 1. HARD SECURITY BLOCK: Strictly deny direct access to database & raw data files
-if (preg_match('/\.(db|sqlite|sqlite3|json|csv|log|bak|backup)$/i', $uri) || 
+if ((preg_match('/\.(db|sqlite|sqlite3|csv|log|bak|backup)$/i', $uri) || (preg_match('/\.json$/i', $uri) && !preg_match('/(videos|manifest)\.json$/i', $uri))) || 
     preg_match('#^/api/data/#i', $uri) || 
     preg_match('#^/data/#i', $uri)) {
     http_response_code(403);

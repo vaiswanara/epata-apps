@@ -12,10 +12,47 @@ function fetchMasterDataFromDB(PDO $db) {
     $subjects = $db->query('SELECT id, language_id as language, name, sort_order, status FROM subjects ORDER BY sort_order ASC, id ASC')->fetchAll();
     $batches = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM batches ORDER BY sort_order ASC, id ASC')->fetchAll();
 
+    try {
+        $db->exec("CREATE TABLE IF NOT EXISTS topics (
+            id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            language_id TEXT DEFAULT 'all',
+            subject_id TEXT DEFAULT 'all',
+            sort_order INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            PRIMARY KEY (id, language_id, subject_id)
+        );");
+
+        $db->exec("CREATE TABLE IF NOT EXISTS sub_topics (
+            id TEXT NOT NULL,
+            topic_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            language_id TEXT DEFAULT 'all',
+            subject_id TEXT DEFAULT 'all',
+            sort_order INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            PRIMARY KEY (id, topic_id)
+        );");
+
+        $topicCount = $db->query('SELECT COUNT(*) FROM topics')->fetchColumn();
+        if ($topicCount == 0) {
+            $db->exec("INSERT OR IGNORE INTO topics (id, name, language_id, subject_id, sort_order, status) VALUES ('General', 'General', 'all', 'all', 0, 'active')");
+            $db->exec("INSERT OR IGNORE INTO sub_topics (id, topic_id, name, language_id, subject_id, sort_order, status) VALUES ('General', 'General', 'General', 'all', 'all', 0, 'active')");
+        }
+
+        $topics = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM topics ORDER BY sort_order ASC, id ASC')->fetchAll();
+        $subTopics = $db->query('SELECT id, topic_id, language_id as language, subject_id as subject, name, sort_order, status FROM sub_topics ORDER BY sort_order ASC, id ASC')->fetchAll();
+    } catch (Exception $e) {
+        $topics = [['id' => 'General', 'name' => 'General', 'language' => 'all', 'subject' => 'all', 'sort_order' => 0, 'status' => 'active']];
+        $subTopics = [['id' => 'General', 'topic_id' => 'General', 'name' => 'General', 'language' => 'all', 'subject' => 'all', 'sort_order' => 0, 'status' => 'active']];
+    }
+
     return [
         'languages' => $languages,
         'subjects' => $subjects,
-        'batches' => $batches
+        'batches' => $batches,
+        'topics' => $topics,
+        'sub_topics' => $subTopics
     ];
 }
 
@@ -72,12 +109,14 @@ try {
 
     if (!$body || !isset($body['entity'])) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => 'Entity type (languages, subjects, batches) is required.']);
+        echo json_encode(['success' => false, 'message' => 'Entity type is required.']);
         exit();
     }
 
     $entity = strtolower(trim($body['entity']));
-    if (!in_array($entity, ['languages', 'subjects', 'batches'])) {
+    if ($entity === 'subtopics') $entity = 'sub_topics';
+
+    if (!in_array($entity, ['languages', 'subjects', 'batches', 'topics', 'sub_topics'])) {
         http_response_code(400);
         echo json_encode(['success' => false, 'message' => 'Invalid entity type.']);
         exit();
@@ -96,13 +135,14 @@ try {
             exit();
         }
 
-        $id = strtolower(trim($item['id']));
+        $id = trim($item['id']);
         $name = trim($item['name']);
         $status = isset($item['status']) ? strtolower(trim($item['status'])) : 'active';
         $origLang = isset($body['originalLanguage']) ? strtolower(trim($body['originalLanguage'])) : null;
         $origSub = isset($body['originalSubject']) ? strtolower(trim($body['originalSubject'])) : null;
 
         if ($entity === 'languages') {
+            $id = strtolower($id);
             if ($origId) {
                 $stmt = $db->prepare('UPDATE languages SET id = ?, name = ?, status = ? WHERE id = ?');
                 $stmt->execute([$id, $name, $status, $origId]);
@@ -119,6 +159,7 @@ try {
                 $stmt->execute([$id, $name, $maxOrder, $status]);
             }
         } elseif ($entity === 'subjects') {
+            $id = strtolower($id);
             $lang = strtolower(trim($item['language'] ?? 'kannada'));
             $oldLang = $origLang ?: $lang;
             if ($origId) {
@@ -141,7 +182,7 @@ try {
             }
         } elseif ($entity === 'batches') {
             $lang = strtolower(trim($item['language'] ?? 'kannada'));
-            $sub = strtolower(trim($item['subject'] ?? 'astrology'));
+            $sub = strtolower(trim($item['subject'] ?? 'ast-kn'));
             $oldLang = $origLang ?: $lang;
             $oldSub = $origSub ?: $sub;
 
@@ -163,6 +204,76 @@ try {
                 $stmt = $db->prepare('INSERT INTO batches (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
                 $stmt->execute([$id, $lang, $sub, $name, $maxOrder, $status]);
             }
+        } elseif ($entity === 'topics') {
+            $lang = strtolower(trim($item['language'] ?? 'all'));
+            $sub = strtolower(trim($item['subject'] ?? 'all'));
+            $oldLang = $origLang ?: $lang;
+            $oldSub = $origSub ?: $sub;
+            $hasSortOrder = isset($item['sort_order']) && is_numeric($item['sort_order']);
+            $sortOrder = $hasSortOrder ? (int)$item['sort_order'] : null;
+
+            if ($origId) {
+                if ($hasSortOrder) {
+                    $stmt = $db->prepare('UPDATE topics SET id = ?, language_id = ?, subject_id = ?, name = ?, status = ?, sort_order = ? WHERE id = ? AND language_id = ? AND subject_id = ?');
+                    $stmt->execute([$id, $lang, $sub, $name, $status, $sortOrder, $origId, $oldLang, $oldSub]);
+                } else {
+                    $stmt = $db->prepare('UPDATE topics SET id = ?, language_id = ?, subject_id = ?, name = ?, status = ? WHERE id = ? AND language_id = ? AND subject_id = ?');
+                    $stmt->execute([$id, $lang, $sub, $name, $status, $origId, $oldLang, $oldSub]);
+                }
+
+                if ($origId !== $id) {
+                    $db->prepare('UPDATE sub_topics SET topic_id = ? WHERE topic_id = ?')->execute([$id, $origId]);
+                }
+            } else {
+                $check = $db->prepare('SELECT COUNT(*) FROM topics WHERE id = ? AND language_id = ? AND subject_id = ?');
+                $check->execute([$id, $lang, $sub]);
+                if ($check->fetchColumn() > 0) {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'message' => "Topic ID '{$id}' already exists for this scope."]);
+                    exit();
+                }
+                if ($sortOrder === null) {
+                    $orderStmt = $db->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM topics WHERE language_id = ? AND subject_id = ?');
+                    $orderStmt->execute([$lang, $sub]);
+                    $sortOrder = (int)$orderStmt->fetchColumn();
+                }
+
+                $stmt = $db->prepare('INSERT INTO topics (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
+                $stmt->execute([$id, $lang, $sub, $name, $sortOrder, $status]);
+            }
+        } elseif ($entity === 'sub_topics') {
+            $topicId = trim($item['topic_id'] ?? $body['topic_id'] ?? 'General');
+            $origTopicId = trim($body['originalTopicId'] ?? $topicId);
+            $lang = strtolower(trim($item['language'] ?? 'all'));
+            $sub = strtolower(trim($item['subject'] ?? 'all'));
+            $hasSortOrder = isset($item['sort_order']) && is_numeric($item['sort_order']);
+            $sortOrder = $hasSortOrder ? (int)$item['sort_order'] : null;
+
+            if ($origId) {
+                if ($hasSortOrder) {
+                    $stmt = $db->prepare('UPDATE sub_topics SET id = ?, topic_id = ?, language_id = ?, subject_id = ?, name = ?, status = ?, sort_order = ? WHERE id = ? AND topic_id = ?');
+                    $stmt->execute([$id, $topicId, $lang, $sub, $name, $status, $sortOrder, $origId, $origTopicId]);
+                } else {
+                    $stmt = $db->prepare('UPDATE sub_topics SET id = ?, topic_id = ?, language_id = ?, subject_id = ?, name = ?, status = ? WHERE id = ? AND topic_id = ?');
+                    $stmt->execute([$id, $topicId, $lang, $sub, $name, $status, $origId, $origTopicId]);
+                }
+            } else {
+                $check = $db->prepare('SELECT COUNT(*) FROM sub_topics WHERE id = ? AND topic_id = ?');
+                $check->execute([$id, $topicId]);
+                if ($check->fetchColumn() > 0) {
+                    http_response_code(409);
+                    echo json_encode(['success' => false, 'message' => "Sub-Topic ID '{$id}' already exists for Topic '{$topicId}'."]);
+                    exit();
+                }
+                if ($sortOrder === null) {
+                    $orderStmt = $db->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 FROM sub_topics WHERE topic_id = ?');
+                    $orderStmt->execute([$topicId]);
+                    $sortOrder = (int)$orderStmt->fetchColumn();
+                }
+
+                $stmt = $db->prepare('INSERT INTO sub_topics (id, topic_id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, ?)');
+                $stmt->execute([$id, $topicId, $lang, $sub, $name, $sortOrder, $status]);
+            }
         }
 
         syncSecondaryMasterBackups($db);
@@ -172,16 +283,25 @@ try {
 
     // 2. TOGGLE STATUS
     if ($action === 'toggle_status') {
-        $id = isset($body['id']) ? strtolower(trim($body['id'])) : '';
+        $id = isset($body['id']) ? trim($body['id']) : '';
         $lang = isset($body['language']) ? strtolower(trim($body['language'])) : null;
         $sub = isset($body['subject']) ? strtolower(trim($body['subject'])) : null;
 
         if ($entity === 'languages') {
-            $db->prepare("UPDATE languages SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ?")->execute([$id]);
+            $db->prepare("UPDATE languages SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ?")->execute([strtolower($id)]);
         } elseif ($entity === 'subjects') {
-            $db->prepare("UPDATE subjects SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ? AND language_id = ?")->execute([$id, $lang]);
+            $db->prepare("UPDATE subjects SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ? AND language_id = ?")->execute([strtolower($id), $lang]);
         } elseif ($entity === 'batches') {
             $db->prepare("UPDATE batches SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ? AND language_id = ? AND subject_id = ?")->execute([$id, $lang, $sub]);
+        } elseif ($entity === 'topics') {
+            $db->prepare("UPDATE topics SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ?")->execute([$id]);
+        } elseif ($entity === 'sub_topics') {
+            $topicId = trim($body['topic_id'] ?? '');
+            if ($topicId) {
+                $db->prepare("UPDATE sub_topics SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ? AND topic_id = ?")->execute([$id, $topicId]);
+            } else {
+                $db->prepare("UPDATE sub_topics SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE 'active' END WHERE id = ?")->execute([$id]);
+            }
         }
 
         syncSecondaryMasterBackups($db);
@@ -191,16 +311,26 @@ try {
 
     // 3. DELETE
     if ($action === 'delete') {
-        $id = isset($body['id']) ? strtolower(trim($body['id'])) : '';
+        $id = isset($body['id']) ? trim($body['id']) : '';
         $lang = isset($body['language']) ? strtolower(trim($body['language'])) : null;
         $sub = isset($body['subject']) ? strtolower(trim($body['subject'])) : null;
 
         if ($entity === 'languages') {
-            $db->prepare("DELETE FROM languages WHERE id = ?")->execute([$id]);
+            $db->prepare("DELETE FROM languages WHERE id = ?")->execute([strtolower($id)]);
         } elseif ($entity === 'subjects') {
-            $db->prepare("DELETE FROM subjects WHERE id = ? AND language_id = ?")->execute([$id, $lang]);
+            $db->prepare("DELETE FROM subjects WHERE id = ? AND language_id = ?")->execute([strtolower($id), $lang]);
         } elseif ($entity === 'batches') {
             $db->prepare("DELETE FROM batches WHERE id = ? AND language_id = ? AND subject_id = ?")->execute([$id, $lang, $sub]);
+        } elseif ($entity === 'topics') {
+            $db->prepare("DELETE FROM topics WHERE id = ?")->execute([$id]);
+            $db->prepare("DELETE FROM sub_topics WHERE topic_id = ?")->execute([$id]);
+        } elseif ($entity === 'sub_topics') {
+            $topicId = trim($body['topic_id'] ?? '');
+            if ($topicId) {
+                $db->prepare("DELETE FROM sub_topics WHERE id = ? AND topic_id = ?")->execute([$id, $topicId]);
+            } else {
+                $db->prepare("DELETE FROM sub_topics WHERE id = ?")->execute([$id]);
+            }
         }
 
         syncSecondaryMasterBackups($db);
@@ -220,16 +350,25 @@ try {
         $db->beginTransaction();
         try {
             foreach ($items as $idx => $it) {
-                $id = strtolower(trim($it['id'] ?? ''));
+                $id = trim($it['id'] ?? '');
                 if ($entity === 'languages') {
-                    $db->prepare('UPDATE languages SET sort_order = ? WHERE id = ?')->execute([$idx, $id]);
+                    $db->prepare('UPDATE languages SET sort_order = ? WHERE id = ?')->execute([$idx, strtolower($id)]);
                 } elseif ($entity === 'subjects') {
                     $lang = strtolower(trim($it['language'] ?? ''));
-                    $db->prepare('UPDATE subjects SET sort_order = ? WHERE id = ? AND language_id = ?')->execute([$idx, $id, $lang]);
+                    $db->prepare('UPDATE subjects SET sort_order = ? WHERE id = ? AND language_id = ?')->execute([$idx, strtolower($id), $lang]);
                 } elseif ($entity === 'batches') {
                     $lang = strtolower(trim($it['language'] ?? ''));
                     $sub = strtolower(trim($it['subject'] ?? ''));
                     $db->prepare('UPDATE batches SET sort_order = ? WHERE id = ? AND language_id = ? AND subject_id = ?')->execute([$idx, $id, $lang, $sub]);
+                } elseif ($entity === 'topics') {
+                    $db->prepare('UPDATE topics SET sort_order = ? WHERE id = ?')->execute([$idx, $id]);
+                } elseif ($entity === 'sub_topics') {
+                    $topicId = trim($it['topic_id'] ?? '');
+                    if ($topicId) {
+                        $db->prepare('UPDATE sub_topics SET sort_order = ? WHERE id = ? AND topic_id = ?')->execute([$idx, $id, $topicId]);
+                    } else {
+                        $db->prepare('UPDATE sub_topics SET sort_order = ? WHERE id = ?')->execute([$idx, $id]);
+                    }
                 }
             }
             $db->commit();

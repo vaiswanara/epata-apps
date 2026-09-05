@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Home, BookOpen, Heart, Copy, Check, Sparkles } from 'lucide-react';
+import { Home, BookOpen, Heart, Copy, Check, Sparkles, Menu } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 
-export function DonatePage({ onGoHome, onOpenLibrary, onOpenVideos }) {
+export function DonatePage({ onGoHome, onOpenLibrary, onOpenVideos, onOpenMenu }) {
   const [activeLang, setActiveLang] = useState('en');
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [copiedAcc, setCopiedAcc] = useState(false);
@@ -31,43 +31,6 @@ export function DonatePage({ onGoHome, onOpenLibrary, onOpenVideos }) {
       }}
     >
       <div className="donate-container">
-        
-        {/* Top Navigation Bar */}
-        <div className="donate-top-bar">
-          <button 
-            type="button" 
-            className="donate-nav-btn secondary" 
-            onClick={onGoHome}
-            title="Go to Home"
-          >
-            <Home size={15} />
-            <span>Home</span>
-          </button>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button 
-              type="button" 
-              className="donate-nav-btn" 
-              onClick={onOpenLibrary}
-              title="Open Notes"
-            >
-              <BookOpen size={15} />
-              <span>Notes</span>
-            </button>
-            {onOpenVideos && (
-              <button 
-                type="button" 
-                className="donate-nav-btn video-btn" 
-                onClick={onOpenVideos}
-                title="Open Videos"
-              >
-                <YoutubeIcon size={15} color="#e50914" />
-                <span>Videos</span>
-              </button>
-            )}
-          </div>
-        </div>
-
         {/* Language Tabs Strip */}
         <div className="donate-lang-tabs-wrapper">
           <div className="donate-lang-tabs">
