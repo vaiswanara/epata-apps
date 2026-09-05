@@ -1187,27 +1187,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
           </div>
         </div>
 
-        {/* Scoped Chapter Filter Banner when a lecture is active */}
-        {Boolean(selectedChapter) && (
-          <div className="scoped-chapter-banner">
-            <div className="scoped-chapter-info">
-              <Radio size={15} style={{ flexShrink: 0 }} />
-              <span className="scoped-chapter-title">
-                Active Lecture: <strong>{selectedChapter}</strong> {activeVideo?.title ? `(${activeVideo.title})` : ''}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="scoped-clear-btn"
-              onClick={handleClearChapterFilter}
-              title="Change or Clear Lecture"
-              aria-label="Change or Clear Lecture"
-            >
-              <X size={14} />
-              <span className="scoped-clear-text">Change Lecture</span>
-            </button>
-          </div>
-        )}
+        
 
         {/* Instant Search Bar (Placed directly above Bilingual Engine) */}
         <div className="transcript-search-box-wrapper">
@@ -1406,23 +1386,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                   </p>
                 </div>
 
-                {/* Lecture Video Selector */}
-                <div className="lecture-picker-row">
-                  <Tv size={16} color="var(--text-secondary)" style={{ flexShrink: 0 }} />
-                  <select
-                    className="lecture-picker-select"
-                    value={selectedChapter || ""}
-                    onChange={(e) => handleChapterSelect(e.target.value)}
-                    aria-label="Select Lecture"
-                  >
-                    <option value="">— Select a Lecture —</option>
-                    {batchChapters.map(v => (
-                      <option key={v.id || v.chapter} value={v.chapter}>
-                        [{v.chapter}] {v.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                
 
             {/* Synchronized Follow-Along Transcript Card */}
             <div className="live-reader-card">
