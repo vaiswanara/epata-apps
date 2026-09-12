@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Save, AlertCircle, Plus, Trash2, Link2, ExternalLink } from 'lucide-react';
 import { getChapterExternalLinks, isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
+import { getBatchDateStatus } from '../../utils/batchUtils';
 
 export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, masterData, chapters = [] }) {
   const languages = useMemo(() => {
@@ -366,9 +367,13 @@ export function ChapterFormModal({ isOpen, onClose, onSave, chapterToEdit, maste
                   onChange={handleChange}
                   required
                 >
-                  {displayBatches.map(b => (
-                    <option key={b.id || b.name} value={b.name || b.id}>{b.name || b.id}</option>
-                  ))}
+                  {displayBatches.map(b => {
+                    const ds = getBatchDateStatus(b);
+                    const suffix = ds.status === 'upcoming' ? ' (Upcoming)' : ds.status === 'expired' ? ' (Expired)' : ds.status === 'inactive' ? ' (Disabled)' : '';
+                    return (
+                      <option key={b.id || b.name} value={b.name || b.id}>{b.name || b.id}{suffix}</option>
+                    );
+                  })}
                 </select>
               ) : (
                 <input

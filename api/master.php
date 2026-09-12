@@ -10,7 +10,7 @@ require_once __DIR__ . '/db.php';
 function fetchMasterDataFromDB(PDO $db) {
     $languages = $db->query('SELECT id, name, sort_order, status FROM languages ORDER BY sort_order ASC, id ASC')->fetchAll();
     $subjects = $db->query('SELECT id, language_id as language, name, sort_order, status FROM subjects ORDER BY sort_order ASC, id ASC')->fetchAll();
-    $batches = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM batches ORDER BY sort_order ASC, id ASC')->fetchAll();
+    $batches = $db->query('SELECT id, language_id as language, subject_id as subject, name, COALESCE(whatsapp_url, "") as whatsapp_url, COALESCE(start_date, "") as start_date, COALESCE(end_date, "") as end_date, sort_order, status FROM batches ORDER BY sort_order ASC, id ASC')->fetchAll();
 
     try {
         $db->exec("CREATE TABLE IF NOT EXISTS topics (
@@ -47,12 +47,65 @@ function fetchMasterDataFromDB(PDO $db) {
         $subTopics = [['id' => 'General', 'topic_id' => 'General', 'name' => 'General', 'language' => 'all', 'subject' => 'all', 'sort_order' => 0, 'status' => 'active']];
     }
 
+    $menuVisibility = null;
+    try {
+        $stmt = $db->query("SELECT value FROM system_settings WHERE key = 'menu_visibility'");
+        $rawVis = $stmt ? $stmt->fetchColumn() : null;
+        if ($rawVis) {
+            $menuVisibility = json_decode($rawVis, true);
+        }
+    } catch (Exception $e) {}
+
+    if (!$menuVisibility || !is_array($menuVisibility)) {
+        $menuVisibility = [
+            'sidebar' => [
+                'home' => true,
+                'dashboard' => true,
+                'library' => true,
+                'search' => true,
+                'videos' => true,
+                'live' => true,
+                'register' => true,
+                'faq' => true,
+                'about' => true,
+                'donate' => true,
+                'install' => true
+            ],
+            'bottom' => [
+                'menu' => true,
+                'library' => true,
+                'videos' => true,
+                'live' => true,
+                'search' => true
+            ]
+        ];
+    }
+
+    $pageAccess = null;
+    try {
+        $stmt = $db->query("SELECT value FROM system_settings WHERE key = 'page_access'");
+        $rawAccess = $stmt ? $stmt->fetchColumn() : null;
+        if ($rawAccess) {
+            $pageAccess = json_decode($rawAccess, true);
+        }
+    } catch (Exception $e) {}
+
+    if (!$pageAccess || !is_array($pageAccess)) {
+        $pageAccess = [
+            'dashboard' => true,
+            'messages' => true,
+            'live' => true
+        ];
+    }
+
     return [
         'languages' => $languages,
         'subjects' => $subjects,
         'batches' => $batches,
         'topics' => $topics,
-        'sub_topics' => $subTopics
+        'sub_topics' => $subTopics,
+        'menu_visibility' => $menuVisibility,
+        'page_access' => $pageAccess
     ];
 }
 
@@ -115,6 +168,52 @@ try {
 
     $entity = strtolower(trim($body['entity']));
     if ($entity === 'subtopics') $entity = 'sub_topics';
+
+    // Handle Menu Visibility / General Settings
+    if ($entity === 'menu_visibility' || $entity === 'settings') {
+        $visData = isset($body['data']) ? $body['data'] : $body;
+        $valStr = is_string($visData) ? $visData : json_encode($visData, JSON_UNESCAPED_UNICODE);
+        $stmt = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('menu_visibility', ?)");
+        $stmt->execute([$valStr]);
+        syncSecondaryMasterBackups($db);
+
+        // Also synchronize show_live_registration in students.db
+        $parsed = is_array($visData) ? $visData : json_decode($valStr, true);
+        if (isset($parsed['sidebar']['register'])) {
+            try {
+                $studentsDbPath = getDataDirectory() . '/students.db';
+                if (file_exists($studentsDbPath)) {
+                    $sdb = new PDO("sqlite:" . $studentsDbPath);
+                    $sdb->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+                    $regVal = $parsed['sidebar']['register'] ? '1' : '0';
+                    $sdb->prepare("INSERT OR REPLACE INTO registration_settings (key, value) VALUES ('show_live_registration', ?)")->execute([$regVal]);
+                }
+            } catch (Exception $e) {}
+        }
+
+        echo json_encode([
+            'success' => true,
+            'message' => 'Menu visibility settings saved successfully.',
+            'data' => is_string($visData) ? json_decode($visData, true) : $visData
+        ]);
+        exit();
+    }
+
+    // Handle Page Access / Protected Pages Settings
+    if ($entity === 'page_access' || $entity === 'page_protection') {
+        $accessData = isset($body['data']) ? $body['data'] : $body;
+        $valStr = is_string($accessData) ? $accessData : json_encode($accessData, JSON_UNESCAPED_UNICODE);
+        $stmt = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('page_access', ?)");
+        $stmt->execute([$valStr]);
+        syncSecondaryMasterBackups($db);
+
+        echo json_encode([
+            'success' => true,
+            'message' => 'Page access settings saved successfully.',
+            'data' => is_string($accessData) ? json_decode($accessData, true) : $accessData
+        ]);
+        exit();
+    }
 
     if (!in_array($entity, ['languages', 'subjects', 'batches', 'topics', 'sub_topics'])) {
         http_response_code(400);
@@ -183,12 +282,15 @@ try {
         } elseif ($entity === 'batches') {
             $lang = strtolower(trim($item['language'] ?? 'kannada'));
             $sub = strtolower(trim($item['subject'] ?? 'ast-kn'));
+            $waUrl = trim($item['whatsapp_url'] ?? '');
+            $startDate = trim($item['start_date'] ?? '');
+            $endDate = trim($item['end_date'] ?? '');
             $oldLang = $origLang ?: $lang;
             $oldSub = $origSub ?: $sub;
 
             if ($origId) {
-                $stmt = $db->prepare('UPDATE batches SET id = ?, language_id = ?, subject_id = ?, name = ?, status = ? WHERE id = ? AND language_id = ? AND subject_id = ?');
-                $stmt->execute([$id, $lang, $sub, $name, $status, $origId, $oldLang, $oldSub]);
+                $stmt = $db->prepare('UPDATE batches SET id = ?, language_id = ?, subject_id = ?, name = ?, whatsapp_url = ?, start_date = ?, end_date = ?, status = ? WHERE id = ? AND language_id = ? AND subject_id = ?');
+                $stmt->execute([$id, $lang, $sub, $name, $waUrl, $startDate, $endDate, $status, $origId, $oldLang, $oldSub]);
             } else {
                 $check = $db->prepare('SELECT COUNT(*) FROM batches WHERE id = ? AND language_id = ? AND subject_id = ?');
                 $check->execute([$id, $lang, $sub]);
@@ -201,8 +303,8 @@ try {
                 $orderStmt->execute([$lang, $sub]);
                 $maxOrder = $orderStmt->fetchColumn();
 
-                $stmt = $db->prepare('INSERT INTO batches (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
-                $stmt->execute([$id, $lang, $sub, $name, $maxOrder, $status]);
+                $stmt = $db->prepare('INSERT INTO batches (id, language_id, subject_id, name, whatsapp_url, start_date, end_date, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                $stmt->execute([$id, $lang, $sub, $name, $waUrl, $startDate, $endDate, $maxOrder, $status]);
             }
         } elseif ($entity === 'topics') {
             $lang = strtolower(trim($item['language'] ?? 'all'));

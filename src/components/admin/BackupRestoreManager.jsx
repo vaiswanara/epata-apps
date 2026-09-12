@@ -1,7 +1,8 @@
-import React, { useState, useMemo } from 'react';
-import { DownloadCloud, UploadCloud, CheckCircle, AlertTriangle, FileText, Database, RefreshCw, HelpCircle, Tag, Trash2, ShieldAlert, Lock, X, Eye, ShieldCheck, Check, Search, ChevronDown, ChevronUp, Layers, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { DownloadCloud, UploadCloud, CheckCircle, AlertTriangle, FileText, Database, RefreshCw, HelpCircle, Tag, Trash2, ShieldAlert, Lock, X, Eye, ShieldCheck, Check, Search, ChevronDown, ChevronUp, Layers, ArrowRight, Users, GraduationCap } from 'lucide-react';
 import { api } from '../../services/api';
 import { exportFaqsToCsv, exportFaqsToJson, parseFaqsFile } from '../../utils/faqExportUtils';
+import { exportStudentsToCsv, exportStudentsToJson, parseStudentsFile } from '../../utils/studentExportUtils';
 
 function runConsistencyCheck(backup) {
   const issues = [];
@@ -11,12 +12,18 @@ function runConsistencyCheck(backup) {
   const master = backup.master_data || {};
   const faqs = Array.isArray(backup.faqs) ? backup.faqs : [];
   const live = Array.isArray(backup.live_classes) ? backup.live_classes : [];
+  const messages = Array.isArray(backup.messages) ? backup.messages : [];
+  const students = Array.isArray(backup.students) ? backup.students : [];
 
   // 1. Structure Check
+  const summaryParts = [`${chapters.length} chapters`, `${faqs.length} FAQs`, `${live.length} live classes`];
+  if (messages.length > 0) summaryParts.push(`${messages.length} messages`);
+  if (students.length > 0) summaryParts.push(`${students.length} students`);
+
   checks.push({
     name: 'Backup Structure',
-    status: chapters.length > 0 || faqs.length > 0 ? 'pass' : 'warn',
-    message: `${chapters.length} chapters, ${faqs.length} FAQs, ${live.length} live classes found.`
+    status: chapters.length > 0 || faqs.length > 0 || messages.length > 0 || students.length > 0 ? 'pass' : 'warn',
+    message: `${summaryParts.join(', ')} found.`
   });
 
   // 2. Duplicate Chapters Check
@@ -109,12 +116,30 @@ function runConsistencyCheck(backup) {
   };
 }
 
-export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClasses = [], onRefresh, showFeedback }) {
+export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClasses = [], students = [], onRefresh, showFeedback }) {
   const [downloading, setDownloading] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [parsedBackup, setParsedBackup] = useState(null);
   const [parseError, setParseError] = useState('');
+
+  // Enrolled Students List & Count
+  const [enrolledStudentsCount, setEnrolledStudentsCount] = useState(students?.length || 0);
+  const [enrolledStudentsList, setEnrolledStudentsList] = useState(students || []);
+
+  useEffect(() => {
+    if (students && students.length > 0) {
+      setEnrolledStudentsCount(students.length);
+      setEnrolledStudentsList(students);
+    } else {
+      api.getStudents().then(data => {
+        if (data?.students) {
+          setEnrolledStudentsCount(data.students.length);
+          setEnrolledStudentsList(data.students);
+        }
+      }).catch(() => {});
+    }
+  }, [students]);
 
   // Clear Database State
   const [clearModalOpen, setClearModalOpen] = useState(false);
@@ -128,7 +153,7 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
   const [consistencyReport, setConsistencyReport] = useState(null);
   const [showConsistencyDetails, setShowConsistencyDetails] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
-  const [previewTab, setPreviewTab] = useState('chapters'); // 'chapters' | 'faqs' | 'live' | 'master'
+  const [previewTab, setPreviewTab] = useState('chapters'); // 'chapters' | 'faqs' | 'live' | 'students' | 'master'
   const [previewSearch, setPreviewSearch] = useState('');
   const [confirmRestoreModalOpen, setConfirmRestoreModalOpen] = useState(false);
 
@@ -248,9 +273,12 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
         const master = json.master_data || {};
         const faqList = Array.isArray(json.faqs) ? json.faqs : [];
         const liveList = Array.isArray(json.live_classes) ? json.live_classes : [];
+        const msgList = Array.isArray(json.messages) ? json.messages : [];
+        const studentList = Array.isArray(json.students) ? json.students : [];
+        const regSettings = json.registration_settings || null;
 
-        if (chapCount === 0 && !json.master_data && faqList.length === 0) {
-          throw new Error('Invalid E-Pata backup structure: No chapters, FAQs, or master data found.');
+        if (chapCount === 0 && !json.master_data && faqList.length === 0 && studentList.length === 0) {
+          throw new Error('Invalid E-Pata backup structure: No chapters, FAQs, master data, or students found.');
         }
 
         // Normalize payload if old flat array or new full backup
@@ -259,8 +287,11 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
           master_data: json.master_data || null,
           faqs: faqList,
           live_classes: liveList,
+          messages: msgList,
+          students: studentList,
+          registration_settings: regSettings,
           exported_at: json.exported_at || json.date || 'Unknown date',
-          version: json.version || '2.0'
+          version: json.version || '2.1'
         };
 
         const report = runConsistencyCheck(normalized);
@@ -290,7 +321,10 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
         chapters: parsedBackup.chapters,
         master_data: parsedBackup.master_data,
         faqs: parsedBackup.faqs,
-        live_classes: parsedBackup.live_classes
+        live_classes: parsedBackup.live_classes,
+        messages: parsedBackup.messages,
+        students: parsedBackup.students,
+        registration_settings: parsedBackup.registration_settings
       });
 
       showFeedback(res.message || 'Backup restored successfully!');
@@ -299,6 +333,15 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
       setConsistencyReport(null);
       setConfirmRestoreModalOpen(false);
       setPreviewModalOpen(false);
+      
+      // Refresh students count
+      api.getStudents().then(data => {
+        if (data?.students) {
+          setEnrolledStudentsCount(data.students.length);
+          setEnrolledStudentsList(data.students);
+        }
+      }).catch(() => {});
+
       if (onRefresh) await onRefresh();
     } catch (err) {
       showFeedback(err.message || 'Failed to restore backup.', 'error');
@@ -345,6 +388,21 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
     );
   }, [parsedBackup, previewSearch]);
 
+  const filteredStudents = useMemo(() => {
+    if (!parsedBackup?.students) return [];
+    if (!previewSearch.trim()) return parsedBackup.students;
+    const q = previewSearch.toLowerCase();
+    return parsedBackup.students.filter(s =>
+      (s.first_name || '').toLowerCase().includes(q) ||
+      (s.last_name || '').toLowerCase().includes(q) ||
+      (s.whatsapp_number || '').toLowerCase().includes(q) ||
+      (s.phone || '').toLowerCase().includes(q) ||
+      (s.batch || '').toLowerCase().includes(q) ||
+      (s.batch_name || '').toLowerCase().includes(q) ||
+      (s.city || '').toLowerCase().includes(q)
+    );
+  }, [parsedBackup, previewSearch]);
+
   return (
     <div style={{ padding: '1.75rem', maxWidth: 960, margin: '0 auto' }}>
       {/* Header Info */}
@@ -354,7 +412,7 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
           <span>One-Click Full Backup & Restore</span>
         </h2>
         <p style={{ color: 'var(--text-secondary)', fontSize: '0.88rem', margin: '0.35rem 0 0' }}>
-          Securely export your entire database (Chapters, Questions & Answers, Topics, Sub-Topics, Languages, Subjects, Batches) or restore from an existing backup file.
+          Securely export your entire database (Chapters, Questions & Answers, Enrolled Students, Live Classes, Topics, Sub-Topics, Languages, Subjects, Batches) or restore from an existing backup file.
         </p>
       </div>
 
@@ -389,7 +447,7 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
             </div>
 
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '1.25rem' }}>
-              Downloads a unified snapshot containing all chapters, questions & answers, topics, sub-topics, video links, external resources, and taxonomy.
+              Downloads a unified snapshot containing all chapters, questions & answers, enrolled students, live classes, topics, sub-topics, video links, external resources, and taxonomy.
             </p>
 
             {/* Current Stats Summary */}
@@ -406,12 +464,14 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
             }}>
               <div><strong>Chapters:</strong> {chapters?.length || 0}</div>
               <div><strong>FAQs / Q&As:</strong> {faqs?.length || 0}</div>
+              <div><strong>Students (Enrolled):</strong> {enrolledStudentsCount}</div>
+              <div><strong>Live Classes:</strong> {liveClasses?.length || 0}</div>
               <div><strong>Topics:</strong> {masterData?.topics?.length || 0}</div>
               <div><strong>Sub-Topics:</strong> {masterData?.sub_topics?.length || 0}</div>
               <div><strong>Languages:</strong> {masterData?.languages?.length || 0}</div>
               <div><strong>Subjects:</strong> {masterData?.subjects?.length || 0}</div>
               <div><strong>Batches:</strong> {masterData?.batches?.length || 0}</div>
-              <div><strong>Live Classes:</strong> {liveClasses?.length || 0}</div>
+              <div><strong>In-App Msgs:</strong> Included</div>
             </div>
           </div>
 
@@ -595,12 +655,16 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
                     <span>Current DB ➔ In Backup</span>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.35rem', fontSize: '0.78rem' }}>
-                    <div>Chapters: <strong>{chapters?.length || 0}</strong> ➔ <strong>{parsedBackup.chapters.length}</strong></div>
+                    <div>Chapters: <strong>{chapters?.length || 0}</strong> ➔ <strong>{parsedBackup.chapters?.length || 0}</strong></div>
                     <div>FAQs: <strong>{faqs?.length || 0}</strong> ➔ <strong>{parsedBackup.faqs?.length || 0}</strong></div>
+                    <div>Students: <strong>{enrolledStudentsCount}</strong> ➔ <strong>{parsedBackup.students?.length || 0}</strong></div>
+                    <div>Live Classes: <strong>{liveClasses?.length || 0}</strong> ➔ <strong>{parsedBackup.live_classes?.length || 0}</strong></div>
                     <div>Languages: <strong>{masterData?.languages?.length || 0}</strong> ➔ <strong>{parsedBackup.master_data?.languages?.length || 0}</strong></div>
                     <div>Subjects: <strong>{masterData?.subjects?.length || 0}</strong> ➔ <strong>{parsedBackup.master_data?.subjects?.length || 0}</strong></div>
                     <div>Batches: <strong>{masterData?.batches?.length || 0}</strong> ➔ <strong>{parsedBackup.master_data?.batches?.length || 0}</strong></div>
-                    <div>Live Classes: <strong>{liveClasses?.length || 0}</strong> ➔ <strong>{parsedBackup.live_classes?.length || 0}</strong></div>
+                    {Array.isArray(parsedBackup.messages) && (
+                      <div>Messages: <strong>In-App</strong> ➔ <strong>{parsedBackup.messages.length}</strong></div>
+                    )}
                   </div>
                 </div>
 
@@ -612,7 +676,7 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
                   style={{ width: '100%', padding: '0.65rem', marginBottom: '0.75rem', justifyContent: 'center', fontSize: '0.84rem' }}
                 >
                   <Eye size={16} style={{ marginRight: 6 }} />
-                  <span>Preview Backup Content ({parsedBackup.chapters.length} chapters, {parsedBackup.faqs?.length || 0} FAQs)</span>
+                  <span>Preview Backup Content ({parsedBackup.chapters.length} chapters, {parsedBackup.students?.length || 0} students, {parsedBackup.faqs?.length || 0} FAQs)</span>
                 </button>
               </div>
             )}
@@ -662,11 +726,82 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
           </div>
           <div>
             <h3 style={{ fontSize: '1.05rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>Data Management & Spreadsheet Tools</h3>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Manage chapters, questions & answers (FAQs), and live schedules via CSV / JSON spreadsheets</span>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Manage chapters, questions & answers (FAQs), students registry, and live schedules via CSV / JSON spreadsheets</span>
           </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem', marginTop: '1.25rem' }}>
+          {/* Students Registry Data Card */}
+          <div style={{
+            background: 'var(--bg-app)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: '14px',
+            padding: '1.15rem'
+          }}>
+            <h4 style={{ margin: '0 0 0.35rem 0', fontSize: '0.92rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <Users size={16} color="#0284c7" />
+              <span>Students Registry Data</span>
+            </h4>
+            <p style={{ margin: '0 0 0.85rem 0', fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+              Export all {enrolledStudentsCount} registered students to CSV/JSON, or batch import student profiles with WhatsApp, batch & city info.
+            </p>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => exportStudentsToCsv(enrolledStudentsList)}
+                style={{ flex: 1, minWidth: 95, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
+                title="Download Enrolled Students as UTF-8 CSV with Excel & Telugu/Kannada font support"
+              >
+                <DownloadCloud size={14} style={{ marginRight: 4 }} />
+                <span>CSV</span>
+              </button>
+
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => exportStudentsToJson(enrolledStudentsList)}
+                style={{ flex: 1, minWidth: 95, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
+                title="Download Enrolled Students as structured JSON"
+              >
+                <DownloadCloud size={14} style={{ marginRight: 4 }} />
+                <span>JSON</span>
+              </button>
+
+              <label className="btn-secondary" style={{ flex: 1, minWidth: 105, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem', cursor: 'pointer', margin: 0 }}>
+                <UploadCloud size={14} style={{ marginRight: 4 }} />
+                <span>Import</span>
+                <input
+                  type="file"
+                  accept=".csv,.json"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    try {
+                      showFeedback('Reading students import file...');
+                      const studentItems = await parseStudentsFile(file);
+                      showFeedback(`Importing ${studentItems.length} student records...`);
+                      const res = await api.importStudents(studentItems);
+                      showFeedback(res.message || `Successfully imported ${studentItems.length} students!`);
+                      // Refresh enrolled students state
+                      api.getStudents().then(data => {
+                        if (data?.students) {
+                          setEnrolledStudentsCount(data.students.length);
+                          setEnrolledStudentsList(data.students);
+                        }
+                      }).catch(() => {});
+                      if (onRefresh) await onRefresh();
+                    } catch (err) {
+                      showFeedback(err.message || 'Failed to import students data.', 'error');
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
           {/* FAQ & Q&A Tools Card */}
           <div style={{
             background: 'var(--bg-app)',
@@ -686,7 +821,7 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
                 type="button"
                 className="btn-secondary"
                 onClick={() => exportFaqsToCsv(faqs)}
-                style={{ flex: 1, minWidth: 100, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
+                style={{ flex: 1, minWidth: 95, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
                 title="Download FAQs as UTF-8 CSV with Telugu/Kannada font support"
               >
                 <DownloadCloud size={14} style={{ marginRight: 4 }} />
@@ -697,14 +832,14 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
                 type="button"
                 className="btn-secondary"
                 onClick={() => exportFaqsToJson(faqs)}
-                style={{ flex: 1, minWidth: 100, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
+                style={{ flex: 1, minWidth: 95, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem' }}
                 title="Download FAQs as structured JSON"
               >
                 <DownloadCloud size={14} style={{ marginRight: 4 }} />
                 <span>JSON</span>
               </button>
 
-              <label className="btn-secondary" style={{ flex: 1, minWidth: 110, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem', cursor: 'pointer', margin: 0 }}>
+              <label className="btn-secondary" style={{ flex: 1, minWidth: 105, justifyContent: 'center', fontSize: '0.8rem', padding: '0.45rem 0.65rem', cursor: 'pointer', margin: 0 }}>
                 <UploadCloud size={14} style={{ marginRight: 4 }} />
                 <span>Import</span>
                 <input
@@ -1113,6 +1248,14 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
                 </button>
                 <button
                   type="button"
+                  onClick={() => { setPreviewTab('students'); setPreviewSearch(''); }}
+                  className={previewTab === 'students' ? 'btn-primary' : 'btn-secondary'}
+                  style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
+                >
+                  Students ({parsedBackup.students?.length || 0})
+                </button>
+                <button
+                  type="button"
                   onClick={() => { setPreviewTab('faqs'); setPreviewSearch(''); }}
                   className={previewTab === 'faqs' ? 'btn-primary' : 'btn-secondary'}
                   style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
@@ -1188,6 +1331,58 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
                           <td style={{ padding: '0.5rem 0.75rem' }}><span style={{ padding: '0.15rem 0.4rem', borderRadius: 6, background: 'rgba(147, 51, 234, 0.1)', color: '#9333ea' }}>{c.subject}</span></td>
                           <td style={{ padding: '0.5rem 0.75rem' }}>{c.batch}</td>
                           <td style={{ padding: '0.5rem 0.75rem' }}><span style={{ color: (c.status || 'ON').toUpperCase() === 'OFF' ? '#dc2626' : '#16a34a' }}>{c.status || 'ON'}</span></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+
+              {/* Students Tab */}
+              {previewTab === 'students' && (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-surface)', borderBottom: '1px solid var(--border-subtle)', textAlign: 'left' }}>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>#</th>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>Name</th>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>WhatsApp / Phone</th>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>Batch</th>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>City</th>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>DOB / Age</th>
+                      <th style={{ padding: '0.6rem 0.75rem' }}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredStudents.length === 0 ? (
+                      <tr><td colSpan={7} style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>No students found matching search.</td></tr>
+                    ) : (
+                      filteredStudents.slice(0, 50).map((st, i) => (
+                        <tr key={i} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+                          <td style={{ padding: '0.5rem 0.75rem', color: 'var(--text-secondary)' }}>{i + 1}</td>
+                          <td style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}>{st.first_name} {st.last_name}</td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>
+                            <span style={{ fontFamily: 'monospace' }}>{st.whatsapp_number || st.phone || '-'}</span>
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>
+                            <span style={{ padding: '0.15rem 0.4rem', borderRadius: 6, background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7' }}>
+                              {st.batch_name || st.batch || '-'}
+                            </span>
+                          </td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>{st.city || '-'}</td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>{st.dob || '-'}{st.age ? ` (${st.age}y)` : ''}</td>
+                          <td style={{ padding: '0.5rem 0.75rem' }}>
+                            <span style={{
+                              padding: '0.15rem 0.45rem',
+                              borderRadius: 6,
+                              fontWeight: 600,
+                              fontSize: '0.72rem',
+                              textTransform: 'uppercase',
+                              background: (st.status === 'active') ? 'rgba(22, 163, 74, 0.12)' : 'rgba(234, 179, 8, 0.15)',
+                              color: (st.status === 'active') ? '#16a34a' : '#b45309'
+                            }}>
+                              {st.status || 'pending'}
+                            </span>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -1382,6 +1577,7 @@ export function BackupRestoreManager({ chapters, masterData, faqs = [], liveClas
               )}
               <ul style={{ margin: '0.5rem 0 0 1.25rem', padding: 0, fontSize: '0.82rem' }}>
                 <li><strong>Chapters:</strong> {parsedBackup.chapters?.length || 0}</li>
+                <li><strong>Enrolled Students:</strong> {parsedBackup.students?.length || 0}</li>
                 <li><strong>FAQs / Questions:</strong> {parsedBackup.faqs?.length || 0}</li>
                 <li><strong>Live Classes:</strong> {parsedBackup.live_classes?.length || 0}</li>
                 <li><strong>Subjects & Batches:</strong> {parsedBackup.master_data?.subjects?.length || 0} subjects, {parsedBackup.master_data?.batches?.length || 0} batches</li>

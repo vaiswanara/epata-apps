@@ -4,6 +4,7 @@ import { UnifiedBottomBar } from './UnifiedBottomBar';
 import { TocDrawer } from './TocDrawer';
 import { SearchBar } from './SearchBar';
 import { QuickNotesModal } from './QuickNotesModal';
+import { isChapterCompleted, toggleChapterCompleted, addStudyTime, addBookmark } from '../../utils/studentProgressUtils';
 
 // Helper to safely highlight search matches inside HTML text nodes (supports Telugu, Kannada, etc.)
 function highlightTextInHtml(htmlString, searchQuery, activeMatchIndex, matchOffset = 0) {
@@ -109,6 +110,30 @@ export function DocxReader({
   const [resumeToast, setResumeToast] = useState('');
 
   const [isNotesOpen, setIsNotesOpen] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(() => isChapterCompleted(chapterInfo));
+
+  useEffect(() => {
+    setIsCompleted(isChapterCompleted(chapterInfo));
+  }, [chapterInfo]);
+
+  // Track active study reading time
+  useEffect(() => {
+    const startTime = Date.now();
+    return () => {
+      const elapsed = Math.round((Date.now() - startTime) / 1000);
+      if (elapsed >= 10 && elapsed <= 7200) {
+        addStudyTime(elapsed);
+      }
+    };
+  }, []);
+
+  const handleToggleCompleted = () => {
+    if (!chapterInfo) return;
+    const next = toggleChapterCompleted(chapterInfo);
+    setIsCompleted(next);
+    setResumeToast(next ? '✓ Lesson marked as Completed!' : 'Lesson marked as Incomplete');
+    setTimeout(() => setResumeToast(''), 2000);
+  };
 
   const hasRestoredRef = useRef(false);
 
@@ -754,6 +779,9 @@ export function DocxReader({
     try {
       localStorage.setItem(`epata_bookmarks_${docId}`, JSON.stringify(newBookmarks));
     } catch {}
+    if (chapterInfo) {
+      addBookmark(chapterInfo, snippet);
+    }
     setBookmarkSaved(true);
     setTimeout(() => setBookmarkSaved(false), 800);
   };
@@ -961,6 +989,8 @@ export function DocxReader({
         isTtsActive={isTtsActive}
         bookmarkSaved={bookmarkSaved}
         onToggleNotes={() => setIsNotesOpen(prev => !prev)}
+        isCompleted={isCompleted}
+        onToggleCompleted={handleToggleCompleted}
       />
 
       {/* In-page Search Bar */}

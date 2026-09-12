@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { X, Search, Type, Bookmark, Volume2, Maximize, Minimize, StickyNote } from 'lucide-react';
+import { X, Search, Type, Bookmark, Volume2, Maximize, Minimize, StickyNote, CheckCircle2 } from 'lucide-react';
 
 export function TopHeader({
   visible,
@@ -23,7 +23,9 @@ export function TopHeader({
   onToggleTts,
   isTtsActive,
   bookmarkSaved,
-  onToggleNotes
+  onToggleNotes,
+  isCompleted = false,
+  onToggleCompleted
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -94,6 +96,17 @@ export function TopHeader({
         <button className="icon-btn" onClick={onToggleSearch} title="Search in Document">
           <Search size={20} />
         </button>
+
+        {onToggleCompleted && (
+          <button
+            className="icon-btn"
+            onClick={onToggleCompleted}
+            title={isCompleted ? 'Marked as Completed (Click to undo)' : 'Mark Lesson as Completed'}
+            style={{ color: isCompleted ? '#16a34a' : '' }}
+          >
+            <CheckCircle2 size={20} />
+          </button>
+        )}
 
         <button 
           id="btn-appearance-settings"

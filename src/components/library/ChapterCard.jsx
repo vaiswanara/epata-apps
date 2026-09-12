@@ -1,14 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { Download, CheckCircle, BookOpen, FileDown, ExternalLink, Link2, Search } from 'lucide-react';
+import { Download, CheckCircle, CheckCircle2, BookOpen, FileDown, ExternalLink, Link2, Search } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { docxService } from '../../services/docxService';
 import { pdfService } from '../../services/pdfService';
 import { getChapterExternalLinks } from '../../utils/resourceUtils';
+import { isChapterCompleted, toggleChapterCompleted } from '../../utils/studentProgressUtils';
 
 export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayVideo, onOpenResources, onSearchTranscript }) {
   const [isSaved, setIsSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [isCompleted, setIsCompleted] = useState(() => isChapterCompleted(chapter));
+
+  useEffect(() => {
+    const handleProgressUpdate = () => {
+      setIsCompleted(isChapterCompleted(chapter));
+    };
+    window.addEventListener('epata_progress_updated', handleProgressUpdate);
+    return () => window.removeEventListener('epata_progress_updated', handleProgressUpdate);
+  }, [chapter]);
 
   const docxUrl = chapter.docx_url || chapter.url || chapter.doc_url || '';
   const isDocx = Boolean(docxUrl) && !docxUrl.toLowerCase().endsWith('.pdf');
@@ -90,22 +100,26 @@ export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayV
   };
 
   return (
-    <div className={`chapter-card ${hasVideo ? 'has-video' : ''} ${isSaved ? 'is-saved' : ''}`} style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
-      {/* Row 1: Complete Chapter Name / Title (Full Width) */}
+    <div className={`chapter-card ${hasVideo ? 'has-video' : ''} ${isSaved ? 'is-saved' : ''} ${isCompleted ? 'is-completed' : ''}`} style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+      {/* Row 1: Chapter Code Badge in front + Chapter Name / Title */}
       <div 
         className="chapter-card-header-row" 
         onClick={handlePrimaryClick}
         style={{ width: '100%', cursor: (isDocx || hasExternal) ? 'pointer' : 'default' }}
       >
-        <div className="chapter-card-title">
-          {chapter.title || chapter.chapter}
+        <div className="chapter-card-title-wrap">
+          {chapter.chapter && (
+            <span className="chapter-id-badge">{chapter.chapter}</span>
+          )}
+          <div className="chapter-card-title">
+            {chapter.title || chapter.chapter}
+          </div>
         </div>
       </div>
 
-      {/* Row 2: Chapter Keyword (KA01) on Left + Action Buttons on Right */}
-      <div className="chapter-card-bottom-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <div className="chapter-id-badge">{chapter.chapter}</div>
+      {/* Row 2: Topic / Sub-topic Badge on Left + Action Buttons on Right */}
+      <div className="chapter-card-bottom-row" style={{ display: 'flex', alignItems: 'center', justifyContent: (chapter.sub_topic || chapter.topic) ? 'space-between' : 'flex-end', width: '100%' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 1 }}>
           {(chapter.sub_topic || chapter.topic) && (
             <span
               style={{
@@ -119,7 +133,7 @@ export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayV
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                maxWidth: '120px'
+                maxWidth: '160px'
               }}
               title={chapter.sub_topic ? `${chapter.topic ? `${chapter.topic} › ` : ''}${chapter.sub_topic}` : chapter.topic}
             >
@@ -129,6 +143,20 @@ export function ChapterCard({ chapter, language, subject, batch, onRead, onPlayV
         </div>
 
         <div className="chapter-card-actions">
+          {/* Mark as Completed toggle button */}
+          <button
+            type="button"
+            className={`btn-card-icon btn-complete-icon ${isCompleted ? 'completed' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              const nextState = toggleChapterCompleted(chapter);
+              setIsCompleted(nextState);
+            }}
+            title={isCompleted ? 'Completed lesson (Click to mark incomplete)' : 'Mark lesson as completed'}
+            aria-label={isCompleted ? 'Completed' : 'Mark Complete'}
+          >
+            <CheckCircle2 size={18} style={{ color: isCompleted ? '#16a34a' : 'var(--text-muted)' }} />
+          </button>
           {/* 1. DOCX ACTIONS (Only shown if DOCX file exists) */}
           {isDocx && (
             <>

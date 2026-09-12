@@ -10,16 +10,36 @@ require_once __DIR__ . '/db.php';
 function fetchMasterDataForBackup(PDO $db) {
     $languages = $db->query('SELECT id, name, sort_order, status FROM languages ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
     $subjects = $db->query('SELECT id, language_id as language, name, sort_order, status FROM subjects ORDER BY language_id ASC, sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
-    $batches = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM batches ORDER BY language_id ASC, subject_id ASC, sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+    $batches = $db->query('SELECT id, language_id as language, subject_id as subject, name, COALESCE(whatsapp_url, "") as whatsapp_url, COALESCE(start_date, "") as start_date, COALESCE(end_date, "") as end_date, sort_order, status FROM batches ORDER BY language_id ASC, subject_id ASC, sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
     $topics = $db->query('SELECT id, language_id as language, subject_id as subject, name, sort_order, status FROM topics ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
     $subTopics = $db->query('SELECT id, topic_id, language_id as language, subject_id as subject, name, sort_order, status FROM sub_topics ORDER BY sort_order ASC, id ASC')->fetchAll(PDO::FETCH_ASSOC);
+
+    $menuVisibility = null;
+    try {
+        $stmt = $db->query("SELECT value FROM system_settings WHERE key = 'menu_visibility'");
+        $rawVis = $stmt ? $stmt->fetchColumn() : null;
+        if ($rawVis) {
+            $menuVisibility = json_decode($rawVis, true);
+        }
+    } catch (Exception $e) {}
+
+    $pageAccess = null;
+    try {
+        $stmt = $db->query("SELECT value FROM system_settings WHERE key = 'page_access'");
+        $rawAccess = $stmt ? $stmt->fetchColumn() : null;
+        if ($rawAccess) {
+            $pageAccess = json_decode($rawAccess, true);
+        }
+    } catch (Exception $e) {}
 
     return [
         'languages' => $languages,
         'subjects' => $subjects,
         'batches' => $batches,
         'topics' => $topics,
-        'sub_topics' => $subTopics
+        'sub_topics' => $subTopics,
+        'menu_visibility' => $menuVisibility,
+        'page_access' => $pageAccess
     ];
 }
 
@@ -73,9 +93,49 @@ try {
             $faqs = json_decode(@file_get_contents($dataDir . '/faqs.json'), true) ?: [];
         }
 
+        // 5. In-App Messages
+        $messages = [];
+        try {
+            $msgStmt = $db->query('
+                SELECT id, title, content, type, language, subject, batch, action_url, action_label, is_popup, popup_duration, status, banner_url, views_count, created_at, expires_at 
+                FROM messages 
+                ORDER BY created_at DESC
+            ');
+            if ($msgStmt) {
+                $messages = $msgStmt->fetchAll(PDO::FETCH_ASSOC);
+            }
+        } catch (Exception $e) {}
+        if (empty($messages) && file_exists($dataDir . '/messages.json')) {
+            $messages = json_decode(@file_get_contents($dataDir . '/messages.json'), true) ?: [];
+        }
+
+        // 6. Enrolled Students & Registration Settings (students.db)
+        $students = [];
+        $registrationSettings = [];
+        $studentsDbPath = $dataDir . '/students.db';
+        if (file_exists($studentsDbPath)) {
+            try {
+                $sdb = new PDO('sqlite:' . $studentsDbPath, null, null, [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
+                ]);
+                $stStmt = $sdb->query('SELECT * FROM students ORDER BY id ASC');
+                if ($stStmt) {
+                    $students = $stStmt->fetchAll(PDO::FETCH_ASSOC);
+                }
+                $regStmt = $sdb->query('SELECT key, value FROM registration_settings');
+                if ($regStmt) {
+                    $regRows = $regStmt->fetchAll(PDO::FETCH_ASSOC);
+                    foreach ($regRows as $r) {
+                        $registrationSettings[$r['key']] = $r['value'];
+                    }
+                }
+            } catch (Exception $e) {}
+        }
+
         $backup = [
             'app' => 'epata-reader',
-            'version' => '2.0',
+            'version' => '2.1',
             'exported_at' => date('c'),
             'summary' => [
                 'total_chapters' => count($chapters),
@@ -85,12 +145,17 @@ try {
                 'total_topics' => count($masterData['topics'] ?? []),
                 'total_sub_topics' => count($masterData['sub_topics'] ?? []),
                 'total_live_classes' => count($liveClasses),
-                'total_faqs' => count($faqs)
+                'total_faqs' => count($faqs),
+                'total_messages' => count($messages),
+                'total_students' => count($students)
             ],
             'chapters' => $chapters,
             'master_data' => $masterData,
             'live_classes' => $liveClasses,
-            'faqs' => $faqs
+            'faqs' => $faqs,
+            'messages' => $messages,
+            'students' => $students,
+            'registration_settings' => $registrationSettings
         ];
 
         // If requested as direct download attachment
@@ -170,6 +235,10 @@ try {
             if (file_exists($currentDb)) {
                 @copy($currentDb, $backupDir . '/' . $preClearFile);
             }
+            $studentsDb = $dataDir . '/students.db';
+            if (file_exists($studentsDb)) {
+                @copy($studentsDb, $backupDir . '/students_pre_clear_' . date('Ymd_His') . '.db');
+            }
 
             // 2. Wipe SQLite tables inside transaction
             $db->beginTransaction();
@@ -186,6 +255,14 @@ try {
                 // Ensure initial_migration_done remains '1' so db.php won't auto-seed
                 $db->exec("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('initial_migration_done', '1')");
                 $db->commit();
+
+                // Clear students.db as well
+                if (file_exists($studentsDb)) {
+                    try {
+                        $sdb = new PDO('sqlite:' . $studentsDb);
+                        $sdb->exec('DELETE FROM students');
+                    } catch (Exception $e) {}
+                }
             } catch (Exception $e) {
                 if ($db->inTransaction()) {
                     $db->rollBack();
@@ -252,12 +329,15 @@ try {
         $masterData = $payload['master_data'] ?? null;
         $liveClasses = $payload['live_classes'] ?? $payload['live'] ?? null;
         $faqs = $payload['faqs'] ?? $payload['faq'] ?? null;
+        $messages = $payload['messages'] ?? null;
+        $students = $payload['students'] ?? null;
+        $registrationSettings = $payload['registration_settings'] ?? null;
 
-        if (!is_array($chapters) && !is_array($masterData) && !is_array($liveClasses) && !is_array($faqs)) {
+        if (!is_array($chapters) && !is_array($masterData) && !is_array($liveClasses) && !is_array($faqs) && !is_array($messages) && !is_array($students)) {
             http_response_code(400);
             echo json_encode([
                 'success' => false,
-                'message' => 'Backup payload must contain at least "chapters", "master_data", "live_classes", or "faqs".'
+                'message' => 'Backup payload must contain at least "chapters", "master_data", "live_classes", "faqs", "messages", or "students".'
             ]);
             exit();
         }
@@ -309,10 +389,18 @@ try {
 
         // Safety: Backup existing database before restoring
         $dataDir = getDataDirectory();
-        $preRestoreBackup = $dataDir . '/epata_pre_restore_' . date('Ymd_His') . '.db';
+        $backupDir = $dataDir . '/backups';
+        if (!is_dir($backupDir)) {
+            @mkdir($backupDir, 0775, true);
+        }
+        $preRestoreBackup = $backupDir . '/epata_pre_restore_' . date('Ymd_His') . '.db';
         $currentDb = getDBPath();
         if (file_exists($currentDb)) {
             @copy($currentDb, $preRestoreBackup);
+        }
+        $studentsDbPath = $dataDir . '/students.db';
+        if (file_exists($studentsDbPath)) {
+            @copy($studentsDbPath, $backupDir . '/students_pre_restore_' . date('Ymd_His') . '.db');
         }
 
         $db->beginTransaction();
@@ -414,13 +502,16 @@ try {
                     if (!$isUpdateMode) {
                         $db->exec('DELETE FROM batches');
                     }
-                    $ins = $db->prepare('INSERT OR REPLACE INTO batches (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
+                    $ins = $db->prepare('INSERT OR REPLACE INTO batches (id, language_id, subject_id, name, whatsapp_url, start_date, end_date, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
                     foreach ($masterData['batches'] as $idx => $b) {
                         $ins->execute([
                             trim($b['id'] ?? ''),
                             strtolower(trim($b['language'] ?? $b['language_id'] ?? 'kannada')),
                             strtolower(trim($b['subject'] ?? $b['subject_id'] ?? 'ast-kn')),
                             trim($b['name'] ?? ''),
+                            trim($b['whatsapp_url'] ?? ''),
+                            trim($b['start_date'] ?? ''),
+                            trim($b['end_date'] ?? ''),
                             intval($b['sort_order'] ?? $idx),
                             strtolower(trim($b['status'] ?? 'active'))
                         ]);
@@ -463,6 +554,30 @@ try {
                         ]);
                     }
                     $restoredMasterSummary['sub_topics'] = count($masterData['sub_topics']);
+                }
+
+                if (!empty($masterData['menu_visibility'])) {
+                    $visVal = is_string($masterData['menu_visibility']) ? $masterData['menu_visibility'] : json_encode($masterData['menu_visibility'], JSON_UNESCAPED_UNICODE);
+                    $stmt = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('menu_visibility', ?)");
+                    $stmt->execute([$visVal]);
+
+                    // Also synchronize show_live_registration in students.db if present
+                    $parsedVis = is_array($masterData['menu_visibility']) ? $masterData['menu_visibility'] : json_decode($visVal, true);
+                    if (isset($parsedVis['sidebar']['register'])) {
+                        try {
+                            $studentsDbPath = getDataDirectory() . '/students.db';
+                            if (file_exists($studentsDbPath)) {
+                                $sdb = new PDO("sqlite:" . $studentsDbPath);
+                                $regVal = $parsedVis['sidebar']['register'] ? '1' : '0';
+                                $sdb->prepare("INSERT OR REPLACE INTO registration_settings (key, value) VALUES ('show_live_registration', ?)")->execute([$regVal]);
+                            }
+                        } catch (Exception $e) {}
+                    }
+                }
+                if (!empty($masterData['page_access'])) {
+                    $accVal = is_string($masterData['page_access']) ? $masterData['page_access'] : json_encode($masterData['page_access'], JSON_UNESCAPED_UNICODE);
+                    $stmt = $db->prepare("INSERT OR REPLACE INTO system_settings (key, value) VALUES ('page_access', ?)");
+                    $stmt->execute([$accVal]);
                 }
             }
 
@@ -531,6 +646,39 @@ try {
                 $restoredFaqCount = count($faqs);
             }
 
+            // 5. Restore In-App Messages
+            $restoredMessagesCount = 0;
+            if (is_array($messages)) {
+                if (!$isUpdateMode) {
+                    $db->exec('DELETE FROM messages');
+                }
+                $insMsg = $db->prepare('
+                    INSERT OR REPLACE INTO messages (id, title, content, type, language, subject, batch, action_url, action_label, is_popup, popup_duration, status, banner_url, views_count, created_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ');
+                foreach ($messages as $idx => $m) {
+                    $insMsg->execute([
+                        trim($m['id'] ?? ('msg-' . time() . '-' . $idx)),
+                        trim($m['title'] ?? ''),
+                        trim($m['content'] ?? ''),
+                        trim($m['type'] ?? 'announcement'),
+                        strtolower(trim($m['language'] ?? 'all')),
+                        strtolower(trim($m['subject'] ?? 'all')),
+                        trim($m['batch'] ?? 'all'),
+                        trim($m['action_url'] ?? ''),
+                        trim($m['action_label'] ?? ''),
+                        intval($m['is_popup'] ?? 0),
+                        intval($m['popup_duration'] ?? 0),
+                        strtolower(trim($m['status'] ?? 'active')),
+                        trim($m['banner_url'] ?? ''),
+                        intval($m['views_count'] ?? 0),
+                        trim($m['created_at'] ?? date('c')),
+                        trim($m['expires_at'] ?? '')
+                    ]);
+                }
+                $restoredMessagesCount = count($messages);
+            }
+
             $db->commit();
 
             // Sync database records back to all secondary backup files
@@ -565,6 +713,85 @@ try {
                 syncSecondaryFaqBackups($db);
             }
 
+            // Sync messages to secondary JSON files
+            if ($restoredMessagesCount > 0) {
+                try {
+                    $allMsgs = $db->query('SELECT id, title, content, type, language, subject, batch, action_url, action_label, is_popup, popup_duration, status, banner_url, views_count, created_at, expires_at FROM messages ORDER BY created_at DESC')->fetchAll(PDO::FETCH_ASSOC);
+                    $encodedMsgs = json_encode($allMsgs, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+                    foreach ($targets as $t) {
+                        $real = realpath($t);
+                        if ($real && !isset($seen[$real . '/messages.json']) && is_dir($real)) {
+                            $seen[$real . '/messages.json'] = true;
+                            @file_put_contents($real . '/messages.json', $encodedMsgs, LOCK_EX);
+                        }
+                    }
+                } catch (Exception $e) {}
+            }
+
+            // 6. Restore Students & Registration Settings (in students.db)
+            $restoredStudentsCount = 0;
+            if (is_array($students) || is_array($registrationSettings)) {
+                try {
+                    $studentsDbPath = getDataDirectory() . '/students.db';
+                    $sdb = new PDO('sqlite:' . $studentsDbPath, null, null, [
+                        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
+                    ]);
+                    if (file_exists(__DIR__ . '/students.php')) {
+                        require_once __DIR__ . '/students.php';
+                        if (function_exists('initStudentsDBSchema')) {
+                            initStudentsDBSchema($sdb);
+                        }
+                    }
+                    if (is_array($students)) {
+                        if (!$isUpdateMode) {
+                            $sdb->exec('DELETE FROM students');
+                        }
+                        $insStudent = $sdb->prepare('
+                            INSERT OR REPLACE INTO students (
+                                id, whatsapp_number, country_code, phone, first_name, last_name, dob, age,
+                                batch, batch_name, city, address, additional_info, status, registered_at,
+                                updated_at, last_login_at, last_active_at, login_count, device_info
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ');
+                        foreach ($students as $st) {
+                            $insStudent->execute([
+                                !empty($st['id']) ? intval($st['id']) : null,
+                                trim($st['whatsapp_number'] ?? ''),
+                                trim($st['country_code'] ?? '+91'),
+                                trim($st['phone'] ?? ''),
+                                trim($st['first_name'] ?? ''),
+                                trim($st['last_name'] ?? ''),
+                                trim($st['dob'] ?? ''),
+                                isset($st['age']) ? intval($st['age']) : null,
+                                trim($st['batch'] ?? ''),
+                                trim($st['batch_name'] ?? ''),
+                                trim($st['city'] ?? ''),
+                                trim($st['address'] ?? ''),
+                                trim($st['additional_info'] ?? ''),
+                                strtolower(trim($st['status'] ?? 'pending')),
+                                trim($st['registered_at'] ?? date('c')),
+                                trim($st['updated_at'] ?? date('c')),
+                                trim($st['last_login_at'] ?? ''),
+                                trim($st['last_active_at'] ?? ''),
+                                isset($st['login_count']) ? intval($st['login_count']) : 0,
+                                trim($st['device_info'] ?? '')
+                            ]);
+                        }
+                        $restoredStudentsCount = count($students);
+                    }
+
+                    if (is_array($registrationSettings)) {
+                        $insReg = $sdb->prepare('INSERT OR REPLACE INTO registration_settings (key, value) VALUES (?, ?)');
+                        foreach ($registrationSettings as $k => $v) {
+                            $insReg->execute([$k, is_array($v) ? json_encode($v) : strval($v)]);
+                        }
+                    }
+                } catch (Exception $e) {
+                    error_log('Error restoring students in backup: ' . $e->getMessage());
+                }
+            }
+
             $modeText = $isUpdateMode ? 'Updated & Merged' : 'Overwritten & Restored';
             $chapterDetail = $isUpdateMode
                 ? "{$newChaptersCount} new, {$updatedChaptersCount} updated"
@@ -578,13 +805,16 @@ try {
                              "{$restoredMasterSummary['batches']} batches, " .
                              "{$restoredMasterSummary['topics']} topics, " .
                              "{$restoredMasterSummary['sub_topics']} sub-topics, " .
-                             "{$restoredLiveCount} live classes, {$restoredFaqCount} FAQs).",
+                             "{$restoredLiveCount} live classes, {$restoredFaqCount} FAQs, " .
+                             "{$restoredMessagesCount} messages, {$restoredStudentsCount} students).",
                 'data' => [
                     'mode' => $isUpdateMode ? 'update' : 'overwrite',
                     'restored_chapters' => $restoredChaptersCount,
                     'new_chapters' => $newChaptersCount,
                     'updated_chapters' => $updatedChaptersCount,
-                    'restored_master' => $restoredMasterSummary
+                    'restored_master' => $restoredMasterSummary,
+                    'restored_messages' => $restoredMessagesCount,
+                    'restored_students' => $restoredStudentsCount
                 ]
             ], JSON_UNESCAPED_UNICODE);
             exit();

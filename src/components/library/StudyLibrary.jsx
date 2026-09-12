@@ -8,6 +8,7 @@ import { VideoModal } from '../common/VideoModal';
 import { ExternalLinksModal } from '../common/ExternalLinksModal';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 import { getChapterExternalLinks, isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
+import { isBatchActive } from '../../utils/batchUtils';
 
 export function StudyLibrary({ 
   chapters, 
@@ -164,7 +165,7 @@ export function StudyLibrary({
 
     if (masterData?.batches?.length) {
       masterData.batches.forEach(b => {
-        if ((b.status || 'active').toLowerCase() === 'inactive') return;
+        if (!isBatchActive(b)) return;
         const langMatch = isLanguageMatch(b.language, curLang);
         const subMatch = curSub === 'all' || isSubjectMatch(b.subject, curSub);
 
@@ -185,7 +186,10 @@ export function StudyLibrary({
                    (curSub === 'all' || (c.subject || '').trim().toLowerCase() === curSub))
       .forEach(c => {
         const b = (c.batch || '').trim();
-        if (b) set.add(b);
+        if (!b) return;
+        const masterBatch = (masterData?.batches || []).find(mb => (mb.name || mb.id || '').trim().toLowerCase() === b.toLowerCase());
+        if (masterBatch && !isBatchActive(masterBatch)) return;
+        set.add(b);
       });
 
     return Array.from(set).filter(Boolean);

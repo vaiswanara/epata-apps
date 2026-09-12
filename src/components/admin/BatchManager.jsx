@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, ArrowUp, ArrowDown, X, MessageCircle, ExternalLink, Calendar } from 'lucide-react';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { api } from '../../services/api';
+import { getBatchDateStatus, formatBatchDate, formatBatchDuration } from '../../utils/batchUtils';
 
 export function BatchManager({ batches = [], languages = [], subjects = [], chapters = [], onRefresh, showFeedback }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [form, setForm] = useState({ id: '', name: '', language: 'kannada', subject: 'ast-kn', status: 'active' });
+  const [form, setForm] = useState({ id: '', name: '', language: 'kannada', subject: 'ast-kn', start_date: '', end_date: '', whatsapp_url: '', status: 'active' });
   const [saving, setSaving] = useState(false);
 
   const [filterLang, setFilterLang] = useState('all');
@@ -93,6 +94,9 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
       name: '',
       language: defaultLang,
       subject: defaultSub,
+      start_date: '',
+      end_date: '',
+      whatsapp_url: '',
       status: 'active'
     });
     setModalOpen(true);
@@ -107,6 +111,9 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
       name: b.name,
       language: bLang,
       subject: b.subject || validSubs[0]?.id || 'ast-kn',
+      start_date: b.start_date || '',
+      end_date: b.end_date || '',
+      whatsapp_url: b.whatsapp_url || '',
       status: b.status || 'active'
     });
     setModalOpen(true);
@@ -116,11 +123,30 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
     e.preventDefault();
     if (!form.id.trim() || !form.name.trim()) return;
 
+    if (form.start_date && form.end_date && form.start_date > form.end_date) {
+      showFeedback('Batch Start Date cannot be later than End Date.', 'error');
+      return;
+    }
+
+    let cleanUrl = (form.whatsapp_url || '').trim();
+    if (cleanUrl && !/^https?:\/\//i.test(cleanUrl) && cleanUrl.includes('whatsapp.com')) {
+      cleanUrl = `https://${cleanUrl}`;
+    }
+
+    const payload = {
+      ...form,
+      id: form.id.trim(),
+      name: form.name.trim(),
+      start_date: (form.start_date || '').trim(),
+      end_date: (form.end_date || '').trim(),
+      whatsapp_url: cleanUrl
+    };
+
     setSaving(true);
     try {
       await api.saveMasterItem(
         'batches',
-        form,
+        payload,
         editingItem ? editingItem.id : null,
         editingItem ? { language: editingItem.language, subject: editingItem.subject } : null
       );
@@ -240,6 +266,7 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
               <th>Display Label</th>
               <th>Language</th>
               <th>Subject</th>
+              <th>Batch Duration</th>
               <th style={{ textAlign: 'center' }}>Chapters</th>
               <th>Status</th>
               <th style={{ textAlign: 'right' }}>Actions</th>
@@ -248,7 +275,9 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
           <tbody>
             {filtered.length > 0 ? (
               filtered.map((b, idx) => {
-                const isActive = (b.status || 'active') === 'active';
+                const dateStatus = getBatchDateStatus(b);
+                const durationText = formatBatchDuration(b.start_date, b.end_date);
+                const hasDates = Boolean((b.start_date || '').trim() || (b.end_date || '').trim());
                 const langKey = (b.language || '').toLowerCase();
                 const subKey = (b.subject || '').toLowerCase();
                 const bKey = (b.name || b.id || '').trim().toLowerCase();
@@ -285,7 +314,24 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                       </div>
                     </td>
                     <td style={{ fontWeight: 700, fontFamily: 'var(--font-mono)' }}>{b.id}</td>
-                    <td style={{ fontWeight: 600 }}>{b.name}</td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span style={{ fontWeight: 600 }}>{b.name}</span>
+                        {b.whatsapp_url && (
+                          <a
+                            href={b.whatsapp_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="badge-whatsapp-pill"
+                            title={`WhatsApp Group: ${b.whatsapp_url}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <MessageCircle size={12} />
+                            <span>WA Group</span>
+                          </a>
+                        )}
+                      </div>
+                    </td>
                     <td>
                       <span style={{ 
                         fontSize: '0.74rem', 
@@ -299,6 +345,18 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                       </span>
                     </td>
                     <td>{subjObj?.name || b.subject}</td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Calendar size={13} style={{ color: hasDates ? 'var(--accent-color, #4f46e5)' : 'var(--text-muted)', flexShrink: 0 }} />
+                        <span style={{ 
+                          fontSize: '0.78rem', 
+                          color: hasDates ? 'var(--text-primary)' : 'var(--text-muted)',
+                          fontWeight: hasDates ? 600 : 400
+                        }}>
+                          {durationText}
+                        </span>
+                      </div>
+                    </td>
                     <td style={{ textAlign: 'center' }}>
                       <span style={{ 
                         padding: '2px 8px', 
@@ -314,12 +372,12 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                     <td>
                       <button
                         type="button"
-                        className={`status-badge ${isActive ? 'published' : 'draft'}`}
+                        className={`status-badge ${dateStatus.badgeClass}`}
                         onClick={() => handleToggle(b)}
-                        title="Click to toggle status"
+                        title={`${dateStatus.tooltip} Click to toggle manual active/disabled.`}
                       >
                         <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor' }} />
-                        <span>{isActive ? 'Active' : 'Disabled'}</span>
+                        <span>{dateStatus.label}</span>
                       </button>
                     </td>
                     <td style={{ textAlign: 'right' }}>
@@ -335,7 +393,7 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
               })
             ) : (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-secondary)' }}>
+                <td colSpan={9} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-secondary)' }}>
                   No batches found for the selected Language & Subject filter.
                 </td>
               </tr>
@@ -411,6 +469,53 @@ export function BatchManager({ batches = [], languages = [], subjects = [], chap
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   required
                 />
+              </div>
+
+              {/* Batch Active Window: Start Date and End Date */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                <div className="form-group">
+                  <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Calendar size={13} style={{ color: 'var(--accent-color)' }} />
+                    <span>Batch Start Date</span>
+                  </label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={form.start_date || ''}
+                    onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <Calendar size={13} style={{ color: 'var(--accent-color)' }} />
+                    <span>Batch End Date</span>
+                  </label>
+                  <input
+                    type="date"
+                    className="form-input"
+                    value={form.end_date || ''}
+                    min={form.start_date || undefined}
+                    onChange={(e) => setForm({ ...form, end_date: e.target.value })}
+                  />
+                </div>
+              </div>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: -6, marginBottom: '0.85rem', display: 'block' }}>
+                💡 Active Window: Batch will automatically be active only between Start Date and End Date. (Optional)
+              </span>
+
+              <div className="form-group">
+                <label className="form-label">WhatsApp Group Invite URL (Optional)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="https://chat.whatsapp.com/..."
+                  value={form.whatsapp_url || ''}
+                  onChange={(e) => setForm({ ...form, whatsapp_url: e.target.value.trim() })}
+                />
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4, display: 'block' }}>
+                  Used to share study notes and video updates directly with this batch group.
+                </span>
               </div>
 
               <div className="form-group">

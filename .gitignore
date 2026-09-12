@@ -29,3 +29,4 @@ dist-ssr
 # Local migration backups and sample files
 epata_db/backup_*
 sample_backup.json
+scratch/

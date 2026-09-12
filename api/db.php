@@ -15,21 +15,16 @@ function getDataDirectory() {
     $homeDir = $docRoot ? dirname($docRoot) : '';
 
     $candidates = [
-        // 1. EXACT cPanel path on user server!
-        '/home/grcamp30/epata_db',
-        // 2. 4 levels up from /public_html/vaiswanara.in/epata/api
-        dirname(dirname(dirname(dirname(__DIR__)))) . '/epata_db',
-        // 3. Document root parent (cPanel standard)
-        $homeDir ? ($homeDir . '/epata_db') : null,
-        // 4. 3 levels up from public_html/epata/api
-        dirname(dirname(dirname(__DIR__))) . '/epata_db',
-        // 5. 2 levels up from subdomain/api or dist/api
-        dirname(dirname(__DIR__)) . '/epata_db',
-        // 6. 1 level up from api/
+        // 1. EXACT cPanel path on Live server with vaiswanara_db structure
+        '/home/grcamp30/vaiswanara_db/epata_db',
+        // 2. Relative to cPanel Document Root / User Home
+        $homeDir ? ($homeDir . '/vaiswanara_db/epata_db') : null,
+        dirname(dirname(dirname(dirname(__DIR__)))) . '/vaiswanara_db/epata_db',
+        dirname(dirname(dirname(__DIR__))) . '/vaiswanara_db/epata_db',
+        isset($_SERVER['HOME']) ? ($_SERVER['HOME'] . '/vaiswanara_db/epata_db') : null,
+        // 3. Local development environment fallbacks
         dirname(__DIR__) . '/epata_db',
-        // 7. User HOME
-        isset($_SERVER['HOME']) ? ($_SERVER['HOME'] . '/epata_db') : null,
-        // 8. Local data directory fallback
+        dirname(dirname(__DIR__)) . '/epata_db',
         __DIR__ . '/data'
     ];
 
@@ -135,6 +130,9 @@ function initDBSchema(PDO $pdo) {
             language_id TEXT NOT NULL,
             subject_id TEXT NOT NULL,
             name TEXT NOT NULL,
+            whatsapp_url TEXT DEFAULT '',
+            start_date TEXT DEFAULT '',
+            end_date TEXT DEFAULT '',
             sort_order INTEGER DEFAULT 0,
             status TEXT DEFAULT 'active',
             PRIMARY KEY (id, language_id, subject_id)
@@ -226,7 +224,62 @@ function initDBSchema(PDO $pdo) {
         );
 
         CREATE INDEX IF NOT EXISTS idx_sub_topics_parent ON sub_topics (topic_id);
+
+        CREATE TABLE IF NOT EXISTS messages (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            type TEXT DEFAULT 'announcement',
+            language TEXT DEFAULT 'all',
+            subject TEXT DEFAULT 'all',
+            batch TEXT DEFAULT 'all',
+            action_url TEXT DEFAULT '',
+            action_label TEXT DEFAULT '',
+            is_popup INTEGER DEFAULT 1,
+            popup_duration INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            banner_url TEXT DEFAULT '',
+            views_count INTEGER DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            expires_at DATETIME
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_scope ON messages (language, batch, status);
+        CREATE INDEX IF NOT EXISTS idx_messages_created ON messages (created_at);
+
+        CREATE TABLE IF NOT EXISTS books (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            author TEXT DEFAULT '',
+            language TEXT NOT NULL,
+            category TEXT DEFAULT 'Astrology Classical',
+            batch TEXT DEFAULT 'all',
+            drive_id TEXT DEFAULT '',
+            drive_url TEXT DEFAULT '',
+            description TEXT DEFAULT '',
+            cover_image TEXT DEFAULT '',
+            pages INTEGER DEFAULT 0,
+            year TEXT DEFAULT 'Classic',
+            tags TEXT DEFAULT '',
+            sort_order INTEGER DEFAULT 0,
+            status TEXT DEFAULT 'active',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_books_scope ON books (language, category, status);
+        CREATE INDEX IF NOT EXISTS idx_books_order ON books (sort_order);
     ");
+
+    // Auto-migrate messages table columns if they do not exist
+    try {
+        $msgCols = $pdo->query("PRAGMA table_info(messages)")->fetchAll(PDO::FETCH_ASSOC);
+        $msgColNames = array_map(function($c) { return strtolower($c['name']); }, $msgCols);
+        if (!in_array('banner_url', $msgColNames)) {
+            $pdo->exec("ALTER TABLE messages ADD COLUMN banner_url TEXT DEFAULT ''");
+        }
+        if (!in_array('views_count', $msgColNames)) {
+            $pdo->exec("ALTER TABLE messages ADD COLUMN views_count INTEGER DEFAULT 0");
+        }
+    } catch (Exception $e) {}
 
     // Auto-migrate chapters table columns if they do not exist
     try {
@@ -253,6 +306,21 @@ function initDBSchema(PDO $pdo) {
         }
         if (!in_array('external_links', $colNames)) {
             $pdo->exec("ALTER TABLE faqs ADD COLUMN external_links TEXT DEFAULT ''");
+        }
+    } catch (Exception $e) {}
+
+    // Auto-migrate batches table columns if they do not exist
+    try {
+        $bCols = $pdo->query("PRAGMA table_info(batches)")->fetchAll(PDO::FETCH_ASSOC);
+        $bColNames = array_map(function($c) { return strtolower($c['name']); }, $bCols);
+        if (!in_array('whatsapp_url', $bColNames)) {
+            $pdo->exec("ALTER TABLE batches ADD COLUMN whatsapp_url TEXT DEFAULT ''");
+        }
+        if (!in_array('start_date', $bColNames)) {
+            $pdo->exec("ALTER TABLE batches ADD COLUMN start_date TEXT DEFAULT ''");
+        }
+        if (!in_array('end_date', $bColNames)) {
+            $pdo->exec("ALTER TABLE batches ADD COLUMN end_date TEXT DEFAULT ''");
         }
     } catch (Exception $e) {}
 
@@ -299,14 +367,17 @@ function migrateFromLegacyFiles(PDO $pdo) {
 
             // Batches
             if (!empty($master['batches'])) {
-                $stmt = $pdo->prepare('INSERT OR REPLACE INTO batches (id, language_id, subject_id, name, sort_order, status) VALUES (?, ?, ?, ?, ?, ?)');
+                $stmt = $pdo->prepare('INSERT OR REPLACE INTO batches (id, language_id, subject_id, name, whatsapp_url, start_date, end_date, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
                 foreach ($master['batches'] as $idx => $b) {
                     $id = trim($b['id'] ?? '');
                     $lang = strtolower(trim($b['language'] ?? 'kannada'));
                     $sub = strtolower(trim($b['subject'] ?? 'ast-kn'));
                     $name = trim($b['name'] ?? $id);
+                    $waUrl = trim($b['whatsapp_url'] ?? '');
+                    $startDate = trim($b['start_date'] ?? '');
+                    $endDate = trim($b['end_date'] ?? '');
                     $status = strtolower(trim($b['status'] ?? 'active'));
-                    if ($id && $lang && $sub) $stmt->execute([$id, $lang, $sub, $name, $idx, $status]);
+                    if ($id && $lang && $sub) $stmt->execute([$id, $lang, $sub, $name, $waUrl, $startDate, $endDate, $idx, $status]);
                 }
             }
             // Topics

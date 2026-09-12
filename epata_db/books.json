@@ -1,0 +1,95 @@
+[
+    {
+        "id": "book_1",
+        "title": "Brihat Parashara Hora Shastra",
+        "author": "Maharshi Parashara",
+        "language": "English",
+        "category": "Astrology Classical",
+        "batch": "all",
+        "drive_id": "https:\/\/drive.google.com\/file\/d\/1DYbGyCQXToDyrb7KQyoRY1-PaAOzSMtQ\/view",
+        "drive_url": "https:\/\/drive.google.com\/file\/d\/1DYbGyCQXToDyrb7KQyoRY1-PaAOzSMtQ\/view",
+        "description": "The foundational encyclopedic classic of Vedic Astrology covering planetary combinations, dashas, Vargas, and yogas.",
+        "cover_image": "",
+        "pages": 480,
+        "year": "Classic",
+        "tags": [
+            "Parashara",
+            "Natal Astrology",
+            "Yogas",
+            "Dashas"
+        ],
+        "sort_order": 1,
+        "status": "active",
+        "created_at": "2026-09-12 04:03:03",
+        "updated_at": "2026-09-12 04:03:03"
+    },
+    {
+        "id": "book_2",
+        "title": "Jataka Parijata",
+        "author": "Vaidyanatha Dikshita",
+        "language": "Telugu",
+        "category": "Astrology Classical",
+        "batch": "all",
+        "drive_id": "1ExampleDriveFileId_JatakaParijata_Telugu",
+        "drive_url": "https:\/\/drive.google.com\/file\/d\/1ExampleDriveFileId_JatakaParijata_Telugu\/view",
+        "description": "Comprehensive Telugu translation and commentary on fundamental principles of horoscope interpretation and longevity calculation.",
+        "cover_image": "",
+        "pages": 320,
+        "year": "Classic",
+        "tags": [
+            "Jataka",
+            "Bhavas",
+            "Telugu Astrology"
+        ],
+        "sort_order": 2,
+        "status": "active",
+        "created_at": "2026-09-12 03:42:53",
+        "updated_at": "2026-09-12 03:42:53"
+    },
+    {
+        "id": "book_3",
+        "title": "Phaladeepika",
+        "author": "Mantreswara",
+        "language": "Kannada",
+        "category": "Astrology Classical",
+        "batch": "all",
+        "drive_id": "1ExampleDriveFileId_Phaladeepika_Kannada",
+        "drive_url": "https:\/\/drive.google.com\/file\/d\/1ExampleDriveFileId_Phaladeepika_Kannada\/view",
+        "description": "Essential Kannada edition on practical predictive astrology, transits, Ashtakavarga, and house judgment.",
+        "cover_image": "",
+        "pages": 290,
+        "year": "Classic",
+        "tags": [
+            "Phaladeepika",
+            "Gocharam",
+            "Kannada Astrology"
+        ],
+        "sort_order": 3,
+        "status": "active",
+        "created_at": "2026-09-12 03:42:53",
+        "updated_at": "2026-09-12 03:42:53"
+    },
+    {
+        "id": "book_4",
+        "title": "Saravali",
+        "author": "Kalyana Varma",
+        "language": "English",
+        "category": "Astrology Classical",
+        "batch": "all",
+        "drive_id": "1ExampleDriveFileId_Saravali_English",
+        "drive_url": "https:\/\/drive.google.com\/file\/d\/1ExampleDriveFileId_Saravali_English\/view",
+        "description": "Exhaustive classical treatise detailing planetary characteristics, Rajayogas, Nabhasa yogas, and transit results.",
+        "cover_image": "",
+        "pages": 510,
+        "year": "Classic",
+        "tags": [
+            "Saravali",
+            "Rajayoga",
+            "Classical"
+        ],
+        "sort_order": 4,
+        "status": "active",
+        "created_at": "2026-09-12 03:42:53",
+        "updated_at": "2026-09-12 03:42:53"
+    }
+]

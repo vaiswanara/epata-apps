@@ -48,7 +48,10 @@
             "id": "jt2025",
             "language": "telugu",
             "subject": "ast-te",
-            "name": "2025",
+            "name": "JT2025",
+            "whatsapp_url": "",
+            "start_date": "",
+            "end_date": "",
             "sort_order": 0,
             "status": "active"
         },
@@ -56,7 +59,10 @@
             "id": "jk2025",
             "language": "kannada",
             "subject": "ast-kn",
-            "name": "2025",
+            "name": "JK2025",
+            "whatsapp_url": "",
+            "start_date": "",
+            "end_date": "",
             "sort_order": 1,
             "status": "active"
         },
@@ -64,7 +70,10 @@
             "id": "msk2023",
             "language": "kannada",
             "subject": "ms-kn",
-            "name": "2023",
+            "name": "MSK2023",
+            "whatsapp_url": "",
+            "start_date": "",
+            "end_date": "",
             "sort_order": 2,
             "status": "active"
         },
@@ -72,24 +81,22 @@
             "id": "mst2025",
             "language": "telugu",
             "subject": "ms-te",
-            "name": "2025",
+            "name": "MST2025",
+            "whatsapp_url": "",
+            "start_date": "",
+            "end_date": "",
             "sort_order": 3,
             "status": "active"
         },
         {
-            "id": "2023",
-            "language": "kannada",
-            "subject": "ms-kn",
-            "name": "2023",
-            "sort_order": 99,
-            "status": "active"
-        },
-        {
-            "id": "2025",
+            "id": "jk2026",
             "language": "kannada",
             "subject": "ast-kn",
-            "name": "2025",
-            "sort_order": 99,
+            "name": "JK2026",
+            "whatsapp_url": "https:\/\/chat.whatsapp.com\/LliGCNtzHaoEMt3GQWGV86",
+            "start_date": "",
+            "end_date": "",
+            "sort_order": 5,
             "status": "active"
         }
     ],
@@ -139,5 +146,65 @@
             "sort_order": 2,
             "status": "active"
         }
-    ]
+    ],
+    "menu_visibility": {
+        "sidebar": {
+            "home": true,
+            "dashboard": true,
+            "library": true,
+            "search": true,
+            "videos": true,
+            "live": true,
+            "register": false,
+            "faq": true,
+            "about": true,
+            "donate": true,
+            "install": true
+        },
+        "bottom": {
+            "menu": true,
+            "library": true,
+            "videos": true,
+            "live": true,
+            "search": true,
+            "home": false,
+            "register": false
+        },
+        "sidebar_order": [
+            "home",
+            "portal",
+            "dashboard",
+            "messages",
+            "library",
+            "videos",
+            "live",
+            "search",
+            "register",
+            "faq",
+            "about",
+            "donate",
+            "install"
+        ],
+        "bottom_order": [
+            "menu",
+            "home",
+            "portal",
+            "dashboard",
+            "messages",
+            "videos",
+            "live",
+            "library",
+            "search",
+            "register",
+            "faq",
+            "about",
+            "donate",
+            "install"
+        ]
+    },
+    "page_access": {
+        "dashboard": false,
+        "messages": true,
+        "live": true
+    }
 }

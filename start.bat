@@ -11,10 +11,8 @@ echo.
 
 cd /d "%~dp0"
 
-if not exist "dist" (
-    echo Building app bundle...
-    call npm run build
-)
+echo Building latest app bundle...
+call npm run build
 
 start "" "http://localhost:8099/"
 

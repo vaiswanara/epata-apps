@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Video, Calendar, Clock, User, ExternalLink, Copy, Check, ArrowLeft, Radio, BookOpen, AlertCircle, XCircle, AlertTriangle, Home, Menu } from 'lucide-react';
+import { Video, Calendar, Clock, User, ExternalLink, Copy, Check, ArrowLeft, Radio, BookOpen, AlertCircle, XCircle, AlertTriangle, Home, Menu, GraduationCap } from 'lucide-react';
 import { YoutubeIcon } from '../common/YoutubeIcon';
 
 // Helper to extract 11-character YouTube video/stream ID from all standard formats
@@ -16,7 +16,8 @@ export function LiveClassesPage({
   onBackToLibrary,
   onGoHome,
   onOpenVideos,
-  onOpenMenu
+  onOpenMenu,
+  onOpenRegister
 }) {
   const [filterLang, setFilterLang] = useState('all');
   const [filterSubject, setFilterSubject] = useState('all');
@@ -305,6 +306,31 @@ export function LiveClassesPage({
           <p className="library-subtitle">
             Interactive real-time study sessions on Google Meet &amp; YouTube Live
           </p>
+          {onOpenRegister && (
+            <div style={{ marginTop: '0.85rem' }}>
+              <button
+                type="button"
+                onClick={onOpenRegister}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                  color: '#ffffff',
+                  padding: '0.5rem 1.15rem',
+                  borderRadius: 20,
+                  border: 'none',
+                  fontWeight: 600,
+                  fontSize: '0.85rem',
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)'
+                }}
+              >
+                <GraduationCap size={16} />
+                <span>Register for LIVE Classes</span>
+              </button>
+            </div>
+          )}
         </div>
         {/* HERO COUNTDOWN / LIVE BANNER */}
         {nextClass ? (

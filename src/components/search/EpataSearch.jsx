@@ -12,10 +12,12 @@ import {
   Globe,
   GraduationCap,
   Calendar,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Download
 } from 'lucide-react';
 import { extractYouTubeId } from '../../utils/timeUtils';
 import { isLanguageMatch, isSubjectMatch } from '../../utils/resourceUtils';
+import { getCachedTranscript, setCachedTranscript } from '../../utils/transcriptCache';
 import '../../styles/search.css';
 
 // Vedic dictionary for high-precision transliteration
@@ -316,6 +318,12 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
   const activeSegmentIndexRef = useRef(-1);
   const [nowPlayingText, setNowPlayingText] = useState('Click "Play from here" on any search match to begin.');
 
+  // Smart Manual Scroll Detection (Pauses auto-scroll when user manually reads/scrolls)
+  const [isUserScrolledAway, setIsUserScrolledAway] = useState(false);
+  const isUserScrolledAwayRef = useRef(false);
+  const isProgrammaticScrollRef = useRef(false);
+  const programmaticScrollTimeoutRef = useRef(null);
+
   const playerRef = useRef(null);
   const playerSlotId = useRef(`epata_yt_${Math.random().toString(36).substring(2, 9)}`);
   const liveListRef = useRef(null);
@@ -464,15 +472,39 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     let isMounted = true;
     setLoading(true);
 
-    fetch(fetchUrl)
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(tData => {
-        if (!isMounted) return;
+    // 2. Check persistent IndexedDB cache (Instant 0ms on return visits!)
+    getCachedTranscript(fetchUrl).then(dbCached => {
+      if (!isMounted) return;
+      if (dbCached && Array.isArray(dbCached) && dbCached.length > 0) {
+        transcriptCacheRef.current.set(fetchUrl, dbCached);
+        setTranscriptsMap(prev => {
+          const next = new Map(prev);
+          next.set(targetVideo.id, dbCached);
+          return next;
+        });
+        setAllTranscripts(dbCached);
+        setLoading(false);
+        return;
+      }
+
+      // 3. Not in cache: fetch from network
+      fetch(fetchUrl)
+        .then(res => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.text();
+        })
+        .then(rawContent => {
+          if (!isMounted) return;
         const segments = [];
+        let tData = null;
+        try {
+          tData = JSON.parse(rawContent);
+        } catch {
+          tData = null;
+        }
+
         if (tData && Array.isArray(tData.events)) {
+          // 1) YouTube json3 format (e.g. MS02.txt, MS01.txt)
           for (const ev of tData.events) {
             if (!ev || !Array.isArray(ev.segs) || ev.segs.length === 0) continue;
             let raw = "";
@@ -496,12 +528,84 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
               _cleanText: cleanPunctuation(clean)
             });
           }
+        } else if (rawContent && typeof rawContent === 'string') {
+          // 2) Parse SubViewer (.sbv) or SubRip (.srt) / WebVTT format
+          const parseTimeMs = (str) => {
+            if (!str) return 0;
+            const cleanStr = str.trim().replace(',', '.');
+            const parts = cleanStr.split(':');
+            if (parts.length === 3) {
+              const h = parseInt(parts[0], 10) || 0;
+              const m = parseInt(parts[1], 10) || 0;
+              const secParts = parts[2].split('.');
+              const s = parseInt(secParts[0], 10) || 0;
+              const ms = parseInt((secParts[1] || '0').padEnd(3, '0').slice(0, 3), 10) || 0;
+              return (h * 3600 + m * 60 + s) * 1000 + ms;
+            } else if (parts.length === 2) {
+              const m = parseInt(parts[0], 10) || 0;
+              const secParts = parts[1].split('.');
+              const s = parseInt(secParts[0], 10) || 0;
+              const ms = parseInt((secParts[1] || '0').padEnd(3, '0').slice(0, 3), 10) || 0;
+              return (m * 60 + s) * 1000 + ms;
+            }
+            return 0;
+          };
+
+          const blocks = rawContent.replace(/\r\n/g, '\n').split(/\n\s*\n/);
+          for (const b of blocks) {
+            const rawLines = b.trim().split('\n').map(l => l.trim()).filter(Boolean);
+            if (rawLines.length === 0) continue;
+
+            let timeIdx = -1;
+            let startMs = 0;
+            let endMs = 0;
+
+            for (let i = 0; i < rawLines.length; i++) {
+              const line = rawLines[i];
+              if (line.includes('-->')) {
+                const parts = line.split('-->');
+                startMs = parseTimeMs(parts[0]);
+                endMs = parseTimeMs(parts[1]);
+                timeIdx = i;
+                break;
+              } else if (line.includes(',') && /^\d+:\d{2}/.test(line)) {
+                const parts = line.split(',');
+                startMs = parseTimeMs(parts[0]);
+                endMs = parseTimeMs(parts[1]);
+                timeIdx = i;
+                break;
+              }
+            }
+
+            if (timeIdx === -1) continue;
+
+            const textLines = rawLines.slice(timeIdx + 1);
+            const cleanText = textLines.join(' ').replace(/<[^>]*>/g, '').normalize("NFC").replace(/\s+/g, " ").trim();
+            if (!cleanText) continue;
+
+            segments.push({
+              videoId: targetVideo.id,
+              videoTitle: targetVideo.title || targetVideo.id,
+              youtubeId: targetVideo.youtubeId,
+              language: targetVideo.language || "kannada",
+              subject: targetVideo.subject || "all",
+              batch: targetVideo.batch || "all",
+              chapter: targetVideo.chapter || targetVideo.id,
+              startMs: Math.max(0, startMs),
+              durationMs: Math.max(0, endMs - startMs),
+              text: cleanText,
+              _normText: cleanText.toLocaleLowerCase(),
+              _cleanText: cleanPunctuation(cleanText)
+            });
+          }
         }
         segments.sort((a, b) => a.startMs - b.startMs);
         segments.forEach((s, idx) => { s._indexInVideo = idx; });
 
         // Save in memory cache
         transcriptCacheRef.current.set(fetchUrl, segments);
+        // Persist in IndexedDB with automatic LRU cleanup (max 30 items)
+        setCachedTranscript(fetchUrl, segments, targetVideo.chapter || targetVideo.id);
 
         setTranscriptsMap(prev => {
           const next = new Map(prev);
@@ -518,6 +622,7 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
           setLoading(false);
         }
       });
+    });
 
     return () => {
       isMounted = false;
@@ -621,6 +726,71 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     };
   }, [activeVideo?.youtubeId]);
 
+  // Smoothly scroll to active speaking sentence inside container
+  const scrollToActiveSegment = useCallback((idx) => {
+    if (!liveListRef.current) return;
+    const container = liveListRef.current;
+    const el = container.querySelector(`[data-seg-index="${idx}"]`);
+    if (!el) return;
+
+    const elRect = el.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const targetScrollTop = elRect.top - containerRect.top + container.scrollTop - 14;
+
+    isProgrammaticScrollRef.current = true;
+    if (programmaticScrollTimeoutRef.current) {
+      clearTimeout(programmaticScrollTimeoutRef.current);
+    }
+    container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
+
+    programmaticScrollTimeoutRef.current = setTimeout(() => {
+      isProgrammaticScrollRef.current = false;
+    }, 650);
+  }, []);
+
+  const handleResumeAutoScroll = useCallback(() => {
+    setIsUserScrolledAway(false);
+    isUserScrolledAwayRef.current = false;
+    setIsAutoScrollEnabled(true);
+    if (activeSegmentIndexRef.current !== -1) {
+      scrollToActiveSegment(activeSegmentIndexRef.current);
+    }
+  }, [scrollToActiveSegment]);
+
+  const handleToggleAutoScroll = useCallback(() => {
+    if (isUserScrolledAway) {
+      handleResumeAutoScroll();
+    } else {
+      setIsAutoScrollEnabled(prev => !prev);
+    }
+  }, [isUserScrolledAway, handleResumeAutoScroll]);
+
+  // Detect when user manually scrolls away from speaking sentence
+  const handleContainerScroll = useCallback(() => {
+    if (isProgrammaticScrollRef.current) return;
+    if (!liveListRef.current || activeSegmentIndexRef.current === -1) return;
+
+    const container = liveListRef.current;
+    const activeEl = container.querySelector(`[data-seg-index="${activeSegmentIndexRef.current}"]`);
+    if (!activeEl) return;
+
+    const elRect = activeEl.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const isVisible = (elRect.bottom > containerRect.top + 10) && (elRect.top < containerRect.bottom - 10);
+
+    if (!isVisible) {
+      if (!isUserScrolledAwayRef.current) {
+        isUserScrolledAwayRef.current = true;
+        setIsUserScrolledAway(true);
+      }
+    } else {
+      if (isUserScrolledAwayRef.current) {
+        isUserScrolledAwayRef.current = false;
+        setIsUserScrolledAway(false);
+      }
+    }
+  }, []);
+
   // Active Realtime Heartbeat: Detects speech timestamp continuously & scrolls text to top without scrolling the page
   useEffect(() => {
     const heartbeat = setInterval(() => {
@@ -663,23 +833,20 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
         setActiveSegmentIndex(idx);
         setNowPlayingText(segs[idx].text);
 
-        // Scroll ONLY the inner transcript box towards the top (prevent whole-page scrolling)
-        if (isAutoScrollEnabled && liveListRef.current) {
-          const container = liveListRef.current;
-          const el = container.querySelector(`[data-seg-index="${idx}"]`);
-          if (el) {
-            const elRect = el.getBoundingClientRect();
-            const containerRect = container.getBoundingClientRect();
-            // Scroll relative to the container, with 12px padding at top
-            const targetScrollTop = elRect.top - containerRect.top + container.scrollTop - 14;
-            container.scrollTo({ top: Math.max(0, targetScrollTop), behavior: 'smooth' });
-          }
+        // Scroll ONLY if auto-scroll is enabled AND student hasn't manually scrolled away
+        if (isAutoScrollEnabled && !isUserScrolledAwayRef.current && liveListRef.current) {
+          scrollToActiveSegment(idx);
         }
       }
     }, 250);
 
-    return () => clearInterval(heartbeat);
-  }, [activeVideo?.id, isAutoScrollEnabled, getSegmentsForVideo]);
+    return () => {
+      clearInterval(heartbeat);
+      if (programmaticScrollTimeoutRef.current) {
+        clearTimeout(programmaticScrollTimeoutRef.current);
+      }
+    };
+  }, [activeVideo?.id, isAutoScrollEnabled, getSegmentsForVideo, scrollToActiveSegment]);
 
   const handlePlayFromTime = (item) => {
     const targetVideo = videos.find(v => v.id === item.videoId) || candidateVideos.find(c => c.id === item.videoId);
@@ -712,6 +879,10 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     activeSegmentIndexRef.current = item._indexInVideo !== undefined ? item._indexInVideo : -1;
     setActiveSegmentIndex(activeSegmentIndexRef.current);
     setNowPlayingText(item.text);
+
+    // Reset scrolled-away state when user plays a specific sentence
+    setIsUserScrolledAway(false);
+    isUserScrolledAwayRef.current = false;
 
     if (window.innerWidth < 1024) {
       const p = document.getElementById("epata-live-player-section");
@@ -857,6 +1028,8 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
     } else {
       setSelectedChapter(cleanCode);
       setCurrentVideoId(cleanCode);
+      setIsUserScrolledAway(false);
+      isUserScrolledAwayRef.current = false;
       try {
         const url = new URL(window.location.href);
         url.searchParams.set('chapter', cleanCode);
@@ -871,6 +1044,49 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
         setNowPlayingText(`Loaded: [${match.chapter}] ${match.title}`);
       }
     }
+  };
+
+  // Download entire transcript as clean merged plain text without tags
+  const handleDownloadTranscript = () => {
+    if (!currentVideoSegments || currentVideoSegments.length === 0) return;
+
+    // Merge all segment lines into clean plain text without tags
+    const fullText = currentVideoSegments
+      .map(seg => {
+        if (!seg || !seg.text) return '';
+        return seg.text
+          .replace(/<[^>]*>/g, '')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&nbsp;/g, ' ')
+          .trim();
+      })
+      .filter(Boolean)
+      .join(' ');
+
+    const blob = new Blob([fullText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+
+    const chapCode = activeVideo?.chapter || selectedChapter || '';
+    const chapTitle = activeVideo?.title || '';
+    let baseName = '';
+    if (chapCode && chapTitle) {
+      baseName = `[${chapCode}] ${chapTitle}`;
+    } else {
+      baseName = chapTitle || chapCode || 'transcript';
+    }
+    const safeFileName = `${baseName.replace(/[/\\?%*:|"<>]/g, '_').trim()}_transcript.txt`;
+
+    link.download = safeFileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Video Filtering based on selected Language, Subject, Batch AND Chapter
@@ -1170,7 +1386,6 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
 
           <div className="search-chapter-select-box">
             <BookOpen size={15} className="search-chapter-select-icon" />
-            <span className="search-chapter-select-label">Lecture:</span>
             <select
               className="search-chapter-select"
               value={selectedChapter || ''}
@@ -1384,18 +1599,43 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                   <Radio size={14} color="#0284c7" />
                   <span>Live Transcript ({currentVideoSegments.length})</span>
                 </div>
-                <button
-                  type="button"
-                  className={`auto-scroll-toggle-btn ${isAutoScrollEnabled ? 'active' : ''}`}
-                  onClick={() => setIsAutoScrollEnabled(!isAutoScrollEnabled)}
-                  title="Toggle auto-scroll to current speaking sentence"
-                >
-                  <ArrowDown size={12} />
-                  <span>{isAutoScrollEnabled ? "Auto-Scroll: ON" : "Auto-Scroll: OFF"}</span>
-                </button>
+                <div className="live-reader-actions">
+                  <button
+                    type="button"
+                    className="transcript-download-btn"
+                    onClick={handleDownloadTranscript}
+                    disabled={currentVideoSegments.length === 0}
+                    title="Download transcript text file (plain text)"
+                    aria-label="Download plain text transcript"
+                  >
+                    <Download size={13} />
+                    <span>Download</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`auto-scroll-toggle-btn ${isAutoScrollEnabled ? (isUserScrolledAway ? 'paused' : 'active') : ''}`}
+                    onClick={handleToggleAutoScroll}
+                    title={
+                      isUserScrolledAway
+                        ? "Auto-scroll paused because you scrolled. Click to resume."
+                        : "Toggle auto-scroll to current speaking sentence"
+                    }
+                  >
+                    <ArrowDown size={12} />
+                    <span>
+                      {isUserScrolledAway
+                        ? "Auto-Scroll: PAUSED"
+                        : (isAutoScrollEnabled ? "Auto-Scroll: ON" : "Auto-Scroll: OFF")}
+                    </span>
+                  </button>
+                </div>
               </div>
 
-              <div ref={liveListRef} className="live-sentences-scrollbox">
+              <div
+                ref={liveListRef}
+                className="live-sentences-scrollbox"
+                onScroll={handleContainerScroll}
+              >
                 {currentVideoSegments.length === 0 ? (
                   <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-secondary)', fontSize: '0.84rem' }}>
                     No transcript available for this lecture.
@@ -1432,6 +1672,20 @@ export function EpataSearch({ chapters: initialChapters = [], masterData = {}, i
                   })
                 )}
               </div>
+
+              {/* Floating Resume Auto-Scroll Button */}
+              {isUserScrolledAway && isAutoScrollEnabled && (
+                <button
+                  type="button"
+                  className="resume-autoscroll-floating-btn"
+                  onClick={handleResumeAutoScroll}
+                  title="Jump back and resume auto-scrolling to currently speaking sentence"
+                  aria-label="Resume auto-scroll"
+                >
+                  <ArrowDown size={13} className="resume-icon-bounce" />
+                  <span>Resume Auto-Scroll</span>
+                </button>
+              )}
             </div>
               </>
             )}

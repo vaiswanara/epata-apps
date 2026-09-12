@@ -33,6 +33,9 @@ if ($uri !== '/' && file_exists($filePath) && !is_dir($filePath)) {
 // 3. Route API endpoints in /api/*.php
 if (preg_match('#^/api/([a-zA-Z0-9_\-]+\.php)$#i', $uri, $matches)) {
     $script = $distPath . '/api/' . $matches[1];
+    if (!file_exists($script)) {
+        $script = __DIR__ . '/api/' . $matches[1];
+    }
     if (file_exists($script)) {
         require $script;
         exit();
