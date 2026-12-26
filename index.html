@@ -1,0 +1,834 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#154d41" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b2922" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="E-Pata">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <title>E-Pata Learning Resources</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      /* Raw color tokens */
+      --bg-light: #f5f7f5;
+      --bg-dark: #0f1916;
+      --surface-light: #ffffff;
+      --surface-dark: #162420;
+      --surface-subtle-light: #e5f0e9;
+      --surface-subtle-dark: #1d322c;
+
+      --ink-light: #172e2a;
+      --ink-dark: #e8f1ed;
+      --muted-light: #526e66;
+      --muted-dark: #9cb8ae;
+
+      --brand-light: #154d41;
+      --brand-dark: #63c7ad;
+      --brand-ink-light: #ffffff;
+      --brand-ink-dark: #0d241e;
+
+      --accent-light: #ba832f;
+      --accent-dark: #e2ad54;
+
+      --line-light: #dce5df;
+      --line-dark: #274038;
+
+      --header-bg-light: #154d41;
+      --header-bg-dark: #0b2922;
+
+      /* Semantic tokens with prefers-color-scheme fallback */
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-subtle: var(--surface-subtle-light);
+      --ink: var(--ink-light);
+      --muted: var(--muted-light);
+      --brand: var(--brand-light);
+      --brand-ink: var(--brand-ink-light);
+      --accent: var(--accent-light);
+      --line: var(--line-light);
+      --header-bg: var(--header-bg-light);
+
+      --scrollbar-track: #e8eee9;
+      --scrollbar-thumb: #7b998e;
+
+      --radius-lg: 16px;
+      --radius-md: 10px;
+      --radius-sm: 8px;
+      --shadow-card: 0 3px 12px rgb(24 57 44 / 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-subtle: var(--surface-subtle-dark);
+        --ink: var(--ink-dark);
+        --muted: var(--muted-dark);
+        --brand: var(--brand-dark);
+        --brand-ink: var(--brand-ink-dark);
+        --accent: var(--accent-dark);
+        --line: var(--line-dark);
+        --header-bg: var(--header-bg-dark);
+        --scrollbar-track: #162420;
+        --scrollbar-thumb: #4b7064;
+        --shadow-card: 0 4px 16px rgb(0 0 0 / 0.28);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-subtle: light-dark(var(--surface-subtle-light), var(--surface-subtle-dark));
+        --ink: light-dark(var(--ink-light), var(--ink-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --brand: light-dark(var(--brand-light), var(--brand-dark));
+        --brand-ink: light-dark(var(--brand-ink-light), var(--brand-ink-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --line: light-dark(var(--line-light), var(--line-dark));
+        --header-bg: light-dark(var(--header-bg-light), var(--header-bg-dark));
+        --scrollbar-track: light-dark(#e8eee9, #162420);
+        --scrollbar-thumb: light-dark(#7b998e, #4b7064);
+      }
+    }
+
+    :root {
+      accent-color: var(--brand);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-block-size: 100dvb;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      background-color: var(--bg);
+      color: var(--ink);
+      font: 16px/1.65 system-ui, "Noto Sans Telugu", "Noto Sans Kannada", "Nirmala UI", sans-serif;
+    }
+
+    .container {
+      inline-size: min(100% - 2rem, 1120px);
+      margin-inline: auto;
+      padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    }
+
+    /* Header */
+    .site-header {
+      background-color: var(--header-bg);
+      color: #ffffff;
+      padding-block: clamp(1.5rem, 3vw, 2.25rem);
+      padding-block-start: calc(clamp(1.25rem, 3vw, 2.25rem) + env(safe-area-inset-top));
+      border-block-end: 3px solid var(--accent-light);
+    }
+
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: #c6e3d2;
+    }
+
+    .languages {
+      display: flex;
+      gap: 0.25rem;
+      background: rgb(255 255 255 / 0.1);
+      border: 1px solid rgb(255 255 255 / 0.22);
+      border-radius: 9px;
+      padding: 0.2rem;
+    }
+
+    .languages button {
+      background: transparent;
+      border: 0;
+      color: #d9eee3;
+      font: inherit;
+      font-size: 0.875rem;
+      min-block-size: 2.5rem;
+      padding: 0.4rem 0.75rem;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .languages button[aria-pressed="true"] {
+      background-color: #ffffff;
+      color: #154d41;
+      font-weight: 700;
+    }
+
+    h1 {
+      font-size: clamp(1.6rem, 3.6vw, 2.5rem);
+      line-height: 1.25;
+      margin-block: 0.6rem 0.25rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: #d9eee3;
+      max-inline-size: 62ch;
+    }
+
+    /* Main */
+    main {
+      padding-block: 2rem 3.5rem;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-block-end: 1.5rem;
+    }
+
+    .section-heading {
+      font-size: 1.25rem;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    .count-pill {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      background-color: var(--surface-subtle);
+      color: var(--brand);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 0.15rem 0.65rem;
+    }
+
+      .toolbar-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.75rem;
+      }
+
+      .sort-control {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.875rem;
+        color: var(--muted);
+      }
+
+      .sort-select,
+      .search-input {
+        min-block-size: 2.5rem;
+        padding: 0.45rem 0.75rem;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        background-color: var(--surface);
+        color: var(--ink);
+        font: inherit;
+        font-size: 0.9375rem;
+      }
+
+      .search-input {
+        inline-size: min(100%, 16rem);
+      }
+
+      .search-input::placeholder {
+        color: var(--muted);
+      }
+
+      /* Card Grid with Subgrid alignment */
+      .app-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+        grid-auto-rows: auto;
+        gap: 1.25rem;
+      }
+
+      .card {
+        container: card / inline-size;
+        grid-row: span 3;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        grid-template-rows: subgrid;
+        gap: 0.75rem;
+        background-color: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        padding: 1.35rem;
+        box-shadow: var(--shadow-card);
+        position: relative;
+        transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      }
+
+      .card:has(a.card-link:hover) {
+        transform: translateY(-2px);
+        border-color: var(--brand);
+        box-shadow: 0 8px 22px rgb(21 77 65 / 0.12);
+      }
+
+      .card:has(a.card-link:focus-visible) {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+
+      .card a.card-link {
+        color: var(--ink);
+        text-decoration: none;
+      }
+
+      .card a.card-link:focus-visible {
+        outline: none;
+      }
+
+      .card a.card-link::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: var(--radius-lg);
+      }
+
+      .card-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+
+      .card-header h3 {
+        margin: 0.2rem 0 0;
+        font-size: clamp(1.125rem, 4cqi, 1.3rem);
+        line-height: 1.35;
+      }
+
+      .card-kicker {
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+
+      .card-badge {
+        flex: none;
+        font-size: 0.75rem;
+        font-weight: 600;
+        background-color: var(--surface-subtle);
+        color: var(--brand);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 0.2rem 0.5rem;
+      }
+
+      .card-body {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+      }
+
+      .card-desc {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+
+      .card-meta {
+        margin: 0;
+        margin-block-start: auto;
+        font-size: 0.8125rem;
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.25rem 0.35rem;
+      }
+
+      .card-meta time {
+        font-weight: 600;
+        color: var(--ink);
+      }
+
+      .card-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding-block-start: 0.75rem;
+        border-block-start: 1px solid var(--line);
+        font-size: 0.875rem;
+      }
+
+      .card-path {
+        color: var(--muted);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.8125rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-inline-size: 0;
+      }
+
+      .card-cta {
+        flex: none;
+        font-weight: 700;
+        color: var(--brand);
+      }
+
+      .empty-state {
+        grid-column: 1 / -1;
+        background-color: var(--surface);
+        border: 1px dashed var(--line);
+        border-radius: var(--radius-lg);
+        padding: 2rem;
+        text-align: center;
+        color: var(--muted);
+      }
+
+      /* Footer */
+      .site-footer {
+        border-block-start: 1px solid var(--line);
+        padding-block: 1.25rem calc(1.25rem + env(safe-area-inset-bottom));
+        color: var(--muted);
+        font-size: 0.875rem;
+        text-align: center;
+      }
+
+      @media (max-width: 560px) {
+        .container {
+          inline-size: min(100% - 1.5rem, 1120px);
+        }
+
+        main {
+          padding-block: 1.25rem 2.5rem;
+        }
+
+        .toolbar {
+          align-items: stretch;
+        }
+
+        .toolbar-controls {
+          inline-size: 100%;
+          flex-direction: column;
+          align-items: stretch;
+        }
+
+        .sort-control {
+          justify-content: space-between;
+        }
+
+        .sort-select {
+          flex: 1 1 auto;
+        }
+
+        search,
+        search form,
+        .search-input {
+          inline-size: 100%;
+        }
+
+        .card {
+          padding: 1.1rem;
+        }
+
+        .languages {
+          margin-inline-start: auto;
+        }
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      a:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .visually-hidden {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .card {
+          transition: none;
+        }
+      }
+  </style>
+</head>
+
+<body>
+  <header class="site-header">
+    <div class="container">
+      <div class="header-top">
+        <div class="brand">E-PATA · LEARNING RESOURCES</div>
+        <nav class="languages" aria-label="Language">
+          <button type="button" data-lang="en" aria-pressed="true">English</button>
+          <button type="button" data-lang="te" aria-pressed="false">తెలుగు</button>
+          <button type="button" data-lang="kn" aria-pressed="false">ಕನ್ನಡ</button>
+        </nav>
+      </div>
+      <h1 id="pageTitle">E-Pata Learning Resources</h1>
+      <p class="subtitle" id="pageSubtitle">Open any interactive lesson resource from this page.</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="toolbar">
+      <h2 class="section-heading">
+        <span id="appsHeading">Available Resources</span>
+        <span class="count-pill" id="appCount">1</span>
+      </h2>
+      <div class="toolbar-controls">
+        <div class="sort-control">
+          <label for="sortSelect" id="sortLabel">Sort:</label>
+          <select id="sortSelect" class="sort-select">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="az">Name (A–Z)</option>
+            <option value="za">Name (Z–A)</option>
+          </select>
+        </div>
+        <search>
+          <form id="searchForm">
+            <label for="searchInput" class="visually-hidden" id="searchLabel">Filter resources</label>
+            <input type="search" id="searchInput" class="search-input" placeholder="Search resources..." autocomplete="off">
+          </form>
+        </search>
+      </div>
+    </div>
+
+    <section class="app-grid" id="appGrid" aria-live="polite"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container" id="footerText">
+      Static local directory · Add new resource folders in <code>index.html</code>
+    </div>
+  </footer>
+
+  <script>
+    /**
+     * Add new app folders here.
+     * Each entry points to the folder's entry HTML file (e.g., "My-App/index.html").
+     * Set `createdAt` to the folder's index.html creation timestamp in ISO 8601 format
+     * (e.g., "2026-12-26T10:29:44+05:30") for accurate date/time sorting.
+     */
+    const APPS = [
+      {
+        folder: "Bhavat-Bhava",
+        href: "./Bhavat-Bhava/index.html",
+        badge: "v1.2",
+        createdAt: "2026-12-26T10:29:44+05:30",
+        category: {
+          en: "Jyotisha Learning",
+          te: "జ్యోతిష అభ్యాసం",
+          kn: "ಜ್ಯೋತಿಷ್ಯ ಅಭ್ಯಾಸ"
+        },
+        title: {
+          en: "Bhavat Bhava Learning Lab",
+          te: "భావాత్ భావ అభ్యాసశాల",
+          kn: "ಭಾವಾತ್ ಭಾವ ಅಭ್ಯಾಸಶಾಲೆ"
+        },
+        description: {
+          en: "Explore house relationships, count derived houses, and understand their significance.",
+          te: "భావ సంబంధాలను స్వయంగా పరిశీలించి, వాటి అర్థాన్ని తెలుసుకోండి.",
+          kn: "ಭಾವ ಸಂಬಂಧಗಳನ್ನು ಸ್ವತಃ ಗಣಿಸಿ, ಅವುಗಳ ಅರ್ಥವನ್ನು ತಿಳಿಯಿರಿ."
+        }
+      }
+    ];
+
+    const UI_STRINGS = {
+      en: {
+        pageTitle: "E-Pata Learning Resources",
+        pageSubtitle: "Open any interactive lesson resource from this page.",
+        appsHeading: "Available Resources",
+        sortLabel: "Sort:",
+        sortOptions: {
+          newest: "Newest first",
+          oldest: "Oldest first",
+          az: "Name (A–Z)",
+          za: "Name (Z–A)"
+        },
+        searchLabel: "Filter resources",
+        searchPlaceholder: "Search resources...",
+        createdLabel: "Created:",
+        openApp: "Open →",
+        empty: "No matching resources found.",
+        footer: "Static local directory · Add new resource folders in index.html"
+      },
+      te: {
+        pageTitle: "ఈ-పాఠ అభ్యాస వనరులు",
+        pageSubtitle: "పాఠాల కోసం రూపొందించిన ప్రతి అభ్యాస వనరును ఇక్కడి నుండి తెరవండి.",
+        appsHeading: "అందుబాటులో ఉన్న వనరులు",
+        sortLabel: "క్రమం:",
+        sortOptions: {
+          newest: "కొత్తవి ముందుగా",
+          oldest: "పాతవి ముందుగా",
+          az: "పేరు (A–Z)",
+          za: "పేరు (Z–A)"
+        },
+        searchLabel: "వనరులను వెతకండి",
+        searchPlaceholder: "వనరు పేరు వెతకండి...",
+        createdLabel: "సృష్టించిన సమయం:",
+        openApp: "తెరవండి →",
+        empty: "సరిపోయే వనరులు ఏవీ లేవు.",
+        footer: "లోకల్ స్టాటిక్ పేజీ · కొత్త వనరు ఫోల్డర్లను index.html లో చేర్చండి"
+      },
+      kn: {
+        pageTitle: "ಇ-ಪಾಠ ಅಭ್ಯಾಸ ಸಂಪನ್ಮೂಲಗಳು",
+        pageSubtitle: "ಪಾಠಗಳಿಗಾಗಿ ರೂಪಿಸಿದ ಪ್ರತಿಯೊಂದು ಅಭ್ಯಾಸ ಸಂಪನ್ಮೂಲವನ್ನು ಇಲ್ಲಿಂದ ತೆರೆಯಿರಿ.",
+        appsHeading: "ಲಭ್ಯವಿರುವ ಸಂಪನ್ಮೂಲಗಳು",
+        sortLabel: "ಕ್ರಮ:",
+        sortOptions: {
+          newest: "ಹೊಸವು ಮೊದಲು",
+          oldest: "ಹಳೆಯವು ಮೊದಲು",
+          az: "ಹೆಸರು (A–Z)",
+          za: "ಹೆಸರು (Z–A)"
+        },
+        searchLabel: "ಸಂಪನ್ಮೂಲಗಳನ್ನು ಹುಡುಕಿ",
+        searchPlaceholder: "ಸಂಪನ್ಮೂಲದ ಹೆಸರು ಹುಡುಕಿ...",
+        createdLabel: "ರಚಿಸಿದ ಸಮಯ:",
+        openApp: "ತೆರೆಯಿರಿ →",
+        empty: "ಹೊಂದಾಣಿಕೆಯಾಗುವ ಸಂಪನ್ಮೂಲಗಳು ಕಂಡುಬಂದಿಲ್ಲ.",
+        footer: "ಸ್ಥಳೀಯ ಸ್ಟ್ಯಾಟಿಕ್ ಪುಟ · ಹೊಸ ಸಂಪನ್ಮೂಲ ಫೋಲ್ಡರ್‌ಗಳನ್ನು index.html ನಲ್ಲಿ ಸೇರಿಸಿ"
+      }
+    };
+
+    const LOCALE_MAP = {
+      en: "en-IN",
+      te: "te-IN",
+      kn: "kn-IN"
+    };
+
+      function formatTimestamp(isoString, lang) {
+        if (!isoString) return "";
+        const date = new Date(isoString);
+        if (Number.isNaN(date.getTime())) return isoString;
+        return new Intl.DateTimeFormat(LOCALE_MAP[lang] || "en-IN", {
+          day: "numeric",
+          month: "short",
+        year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit"
+        }).format(date);
+      }
+
+      function getTimestampMs(app) {
+        const time = Date.parse(app.createdAt || "");
+        return Number.isNaN(time) ? 0 : time;
+      }
+
+      function sortApps(list, mode, lang) {
+        const locale = LOCALE_MAP[lang] || "en-IN";
+        return [...list].sort((a, b) => {
+          if (mode === "oldest") {
+            return getTimestampMs(a) - getTimestampMs(b);
+          }
+          if (mode === "az") {
+            const titleA = a.title[lang] || a.title.en;
+            const titleB = b.title[lang] || b.title.en;
+            return titleA.localeCompare(titleB, locale);
+          }
+          if (mode === "za") {
+            const titleA = a.title[lang] || a.title.en;
+            const titleB = b.title[lang] || b.title.en;
+            return titleB.localeCompare(titleA, locale);
+          }
+          // Default: newest first
+          return getTimestampMs(b) - getTimestampMs(a);
+        });
+      }
+
+      let currentLang = localStorage.getItem("epata_home_lang") || "en";
+      if (!UI_STRINGS[currentLang]) currentLang = "en";
+
+      let currentSort = localStorage.getItem("epata_home_sort") || "newest";
+      const validSorts = ["newest", "oldest", "az", "za"];
+      if (!validSorts.includes(currentSort)) currentSort = "newest";
+
+      const appGrid = document.getElementById("appGrid");
+      const appCount = document.getElementById("appCount");
+      const sortSelect = document.getElementById("sortSelect");
+      const searchInput = document.getElementById("searchInput");
+      const searchForm = document.getElementById("searchForm");
+      const langButtons = document.querySelectorAll(".languages button[data-lang]");
+
+      sortSelect.value = currentSort;
+
+      function render() {
+        const t = UI_STRINGS[currentLang];
+        const query = searchInput.value.trim().toLowerCase();
+
+        document.documentElement.lang = currentLang;
+        document.getElementById("pageTitle").textContent = t.pageTitle;
+        document.getElementById("pageSubtitle").textContent = t.pageSubtitle;
+        document.getElementById("appsHeading").textContent = t.appsHeading;
+        document.getElementById("sortLabel").textContent = t.sortLabel;
+        for (const option of sortSelect.options) {
+          if (t.sortOptions[option.value]) {
+            option.textContent = t.sortOptions[option.value];
+          }
+        }
+        document.getElementById("searchLabel").textContent = t.searchLabel;
+        searchInput.placeholder = t.searchPlaceholder;
+        document.getElementById("footerText").textContent = t.footer;
+
+        for (const btn of langButtons) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.lang === currentLang));
+        }
+
+        const filtered = APPS.filter((app) => {
+          if (!query) return true;
+          const haystack = [
+            app.folder,
+            app.title[currentLang],
+            app.title.en,
+            app.category[currentLang],
+            app.description[currentLang]
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(query);
+        });
+
+        const sorted = sortApps(filtered, currentSort, currentLang);
+
+        appCount.textContent = String(sorted.length);
+        appGrid.replaceChildren();
+
+          if (sorted.length === 0) {
+            const empty = document.createElement("p");
+            empty.className = "empty-state";
+            empty.textContent = t.empty;
+            appGrid.append(empty);
+            return;
+          }
+
+            for (const app of sorted) {
+              const card = document.createElement("article");
+              card.className = "card";
+
+              const header = document.createElement("header");
+              header.className = "card-header";
+
+              const titleWrap = document.createElement("div");
+              const kicker = document.createElement("div");
+              kicker.className = "card-kicker";
+              kicker.textContent = app.category[currentLang] || app.category.en;
+
+              const heading = document.createElement("h3");
+              const link = document.createElement("a");
+              link.className = "card-link";
+              link.href = app.href;
+              link.textContent = app.title[currentLang] || app.title.en;
+              heading.append(link);
+
+              titleWrap.append(kicker, heading);
+              header.append(titleWrap);
+
+              if (app.badge) {
+                const badge = document.createElement("span");
+                badge.className = "card-badge";
+                badge.textContent = app.badge;
+                header.append(badge);
+              }
+
+              const body = document.createElement("div");
+              body.className = "card-body";
+
+              const desc = document.createElement("p");
+              desc.className = "card-desc";
+              desc.textContent = app.description[currentLang] || app.description.en;
+              body.append(desc);
+
+                if (app.createdAt) {
+                  const meta = document.createElement("p");
+                  meta.className = "card-meta";
+
+                  const label = document.createElement("span");
+                  label.textContent = t.createdLabel;
+
+                  const time = document.createElement("time");
+                  time.dateTime = app.createdAt;
+                  time.textContent = formatTimestamp(app.createdAt, currentLang);
+
+                  meta.append(label, time);
+                  body.append(meta);
+                }
+
+                const footer = document.createElement("footer");
+                footer.className = "card-footer";
+
+                const pathEl = document.createElement("span");
+                pathEl.className = "card-path";
+                pathEl.textContent = `${app.folder}/index.html`;
+
+                const cta = document.createElement("span");
+                cta.className = "card-cta";
+                cta.setAttribute("aria-hidden", "true");
+                cta.textContent = t.openApp;
+
+                footer.append(pathEl, cta);
+                card.append(header, body, footer);
+                appGrid.append(card);
+              }
+            }
+
+            for (const btn of langButtons) {
+              btn.addEventListener("click", () => {
+                currentLang = btn.dataset.lang;
+                localStorage.setItem("epata_home_lang", currentLang);
+                render();
+              });
+            }
+
+            sortSelect.addEventListener("change", () => {
+              currentSort = sortSelect.value;
+              localStorage.setItem("epata_home_sort", currentSort);
+              render();
+            });
+
+            searchInput.addEventListener("input", render);
+            searchForm.addEventListener("submit", (event) => {
+              event.preventDefault();
+            });
+
+            render();
+
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+
+</html>
